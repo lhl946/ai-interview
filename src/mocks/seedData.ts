@@ -991,6 +991,8 @@ export function createMockSeedData(): MockStoreData {
       startedAt: hoursAgo(44),
       endedAt: hoursAgo(43.8),
       totalDurationSec: 278,
+      recordingUrl: '/assets/sample-interview.mp4',
+      recordingMimeType: 'video/mp4',
       answers: [
         {
           questionId: 'q-fe-1',
@@ -1085,6 +1087,8 @@ export function createMockSeedData(): MockStoreData {
       startedAt: hoursAgo(41),
       endedAt: hoursAgo(40.7),
       totalDurationSec: 256,
+      recordingUrl: '/assets/sample-interview.mp4',
+      recordingMimeType: 'video/mp4',
       answers: [
         {
           questionId: 'q-fe-1',
@@ -1194,6 +1198,8 @@ export function createMockSeedData(): MockStoreData {
       startedAt: hoursAgo(38),
       endedAt: hoursAgo(37.6),
       totalDurationSec: 292,
+      recordingUrl: '/assets/sample-interview.mp4',
+      recordingMimeType: 'video/mp4',
       answers: [
         {
           questionId: 'q-fe-1',

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -6,9 +6,7 @@ import {
   ChevronUp,
   Clock,
   Columns2,
-  PlayCircle,
   Search,
-  Video,
 } from 'lucide-react';
 import { ActionBadge } from '../../components/ui/badge/ActionBadge';
 import { Badge } from '../../components/ui/badge/Badge';
@@ -64,9 +62,6 @@ export function InterviewReviewsPage({
   const [noteDraft, setNoteDraft] = useState('');
   const [tagDraft, setTagDraft] = useState<'亮点' | '待确认' | '存疑' | ''>('');
 
-  const videoPlayerRef = useRef<HTMLVideoElement | null>(null);
-  const [activeSeekSec, setActiveSeekSec] = useState<number | null>(null);
-
   useEffect(() => {
     if (initialSessionId) setDetailSessionId(initialSessionId);
   }, [initialSessionId]);
@@ -108,20 +103,9 @@ export function InterviewReviewsPage({
         activeSession.hrReviewStatus === 'pending' ? 'pass_to_next' : activeSession.hrReviewStatus
       );
       setHrComment(activeSession.hrReviewComment || '');
-      setActiveSeekSec(null);
       setShowAuditLogs(false);
     }
   }, [activeSession?.id]);
-
-  const jumpToTimestamp = (sec: number) => {
-    setActiveSeekSec(sec);
-    if (videoPlayerRef.current) {
-      videoPlayerRef.current.currentTime = Math.max(0, sec);
-      videoPlayerRef.current.play().catch(() => {});
-    } else {
-      toast.info(`已定位至录像时间点 ${formatDuration(sec)}`);
-    }
-  };
 
   const handleSaveHRReview = async () => {
     if (!activeSession) return;
@@ -380,50 +364,19 @@ export function InterviewReviewsPage({
             {/* Left 7 cols: Video + Per-Question Records */}
             <div className="space-y-5 xl:col-span-7">
               <section className="rounded-lg border border-[#e4e7ec] bg-white p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-[14px] font-semibold text-[#101828]">原声录像回放</h3>
-                    <HelpTip content="保留原音视频与逐题时间戳索引作为人工核对依据，不以 AI 摘要替代原始记录。" />
-                  </div>
-                  {activeSeekSec !== null && (
-                    <span className="font-mono text-[12px] text-[#465fff] tabular-nums">
-                      定位 {formatDuration(activeSeekSec)}
-                    </span>
-                  )}
+                <div className="mb-3 flex items-center gap-1.5">
+                  <h3 className="text-[14px] font-semibold text-[#101828]">原声录像回放</h3>
+                  <HelpTip content="直接保留面试原声视频作为人工核对依据，不以 AI 摘要替代原始记录。" />
                 </div>
 
-                {activeSession.recordingUrl ? (
-                  <video
-                    ref={videoPlayerRef}
-                    src={activeSession.recordingUrl}
-                    controls
-                    className="aspect-video w-full rounded-lg border border-[#e4e7ec] bg-black"
-                  />
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#eaecf0] bg-[#f9fafb] px-4 py-3.5">
-                    <div className="flex items-center gap-2.5 text-[12.5px] text-[#475467]">
-                      <Video className="h-4 w-4 shrink-0 text-[#465fff]" />
-                      <span>归档示例录像（实时录制的新面试可直接播放 WebM 视频）</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeSession.answers.map((a) => (
-                        <button
-                          key={a.questionId}
-                          type="button"
-                          onClick={() => jumpToTimestamp(a.startedAtSec)}
-                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[12px] tabular-nums ${
-                            activeSeekSec === a.startedAtSec
-                              ? 'border-[#465fff] bg-[#eef2ff] text-[#465fff]'
-                              : 'border-[#d0d5dd] bg-white text-[#344054] hover:border-[#465fff]'
-                          }`}
-                        >
-                          <PlayCircle className="h-3 w-3" />
-                          Q{a.questionOrder} {formatDuration(a.startedAtSec)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <video
+                  key={activeSession.id}
+                  src={activeSession.recordingUrl || '/assets/sample-interview.mp4'}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="aspect-video w-full rounded-lg border border-[#e4e7ec] bg-[#111827]"
+                />
               </section>
 
               <section className="rounded-lg border border-[#e4e7ec] bg-white">
@@ -459,15 +412,11 @@ export function InterviewReviewsPage({
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => jumpToTimestamp(ans.startedAtSec)}
-                            className="inline-flex items-center gap-1 rounded border border-[#d0d5dd] bg-white px-2 py-0.5 font-mono text-[11.5px] text-[#475467] hover:border-[#465fff] hover:text-[#465fff] tabular-nums"
-                          >
+                        <div className="flex items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-[#667085] tabular-nums">
                             <Clock className="h-3 w-3" />
                             {formatDuration(ans.startedAtSec)}–{formatDuration(ans.endedAtSec)}
-                          </button>
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
@@ -625,13 +574,9 @@ export function InterviewReviewsPage({
                             <span className="text-amber-800">{hint.detail}</span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => jumpToTimestamp(hint.timestampSec)}
-                          className="shrink-0 font-mono text-[11.5px] font-medium text-amber-900 hover:underline tabular-nums"
-                        >
+                        <span className="shrink-0 font-mono text-[11.5px] font-medium text-amber-900 tabular-nums">
                           {formatDuration(hint.timestampSec)}
-                        </button>
+                        </span>
                       </div>
                     ))}
                   </div>
