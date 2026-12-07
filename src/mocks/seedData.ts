@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import type {
   CandidateResume,
   InterviewInvitation,
@@ -7,9 +5,9 @@ import type {
   JobDescription,
   PortalSummary,
   ResumeBatch,
-} from '../src/types/interview.ts';
+} from '../types/interview';
 
-export interface AppStoreData {
+export interface MockStoreData {
   jds: JobDescription[];
   batches: ResumeBatch[];
   candidates: CandidateResume[];
@@ -17,20 +15,7 @@ export interface AppStoreData {
   sessions: InterviewSession[];
 }
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
-export const MEDIA_DIR = path.join(DATA_DIR, 'media');
-const STORE_PATH = path.join(DATA_DIR, 'store.json');
-
-function ensureDirs() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(MEDIA_DIR)) {
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
-  }
-}
-
-function createSeedData(): AppStoreData {
+export function createMockSeedData(): MockStoreData {
   const now = new Date();
   const hoursFromNow = (h: number) => new Date(now.getTime() + h * 3600 * 1000).toISOString();
   const hoursAgo = (h: number) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
@@ -97,6 +82,52 @@ function createSeedData(): AppStoreData {
       category: '专业能力' as const,
       prompt: '面对业务方提出的高并发与低延迟诉求，你会如何协同研发开展先行验证（PoC）？',
       evaluationPoints: '考察技术沟通深度与务实落地节奏。',
+      suggestedDurationSec: 90,
+    },
+  ];
+
+  const jd3Questions = [
+    {
+      id: 'q-be-1',
+      order: 1,
+      category: '项目深挖' as const,
+      prompt: '请介绍一个你主导的高并发或异步任务编排系统，你是如何处理幂等性、重试风暴与背压控制的？',
+      evaluationPoints: '考察消息队列、状态机落盘、幂等键设计与限流降级实战经验。',
+      suggestedDurationSec: 120,
+    },
+    {
+      id: 'q-be-2',
+      order: 2,
+      category: '专业能力' as const,
+      prompt: '在 Go 微服务中，如果接口延迟偶发毛刺（P99 飙升），你会按照什么顺序排查 GC、锁竞争与下游依赖？',
+      evaluationPoints: '考察 pprof/trace 实战能力与系统化定位方法论。',
+      suggestedDurationSec: 90,
+    },
+    {
+      id: 'q-be-3',
+      order: 3,
+      category: '场景题' as const,
+      prompt: '如果要支持大体积音视频文件的分片上传、安全隔离访问与定期归档清理，你会如何设计对象存储与元数据方案？',
+      evaluationPoints: '考察预签名 URL、权限隔离、断点续传与生命周期治理。',
+      suggestedDurationSec: 120,
+    },
+  ];
+
+  const jd4Questions = [
+    {
+      id: 'q-ux-1',
+      order: 1,
+      category: '项目深挖' as const,
+      prompt: '请分享一个你主导的复杂 B 端信息架构重构项目，你是如何减少页面视觉噪音并提升高频操作效率的？',
+      evaluationPoints: '考察信息层级取舍、设计系统规范落地与业务效率度量。',
+      suggestedDurationSec: 120,
+    },
+    {
+      id: 'q-ux-2',
+      order: 2,
+      category: '专业能力' as const,
+      prompt: '在 AI 辅助决策产品中，界面上如何向用户清晰传达“建议结论”与“最终人工确认”的边界？',
+      evaluationPoints: '考察可解释性设计、状态语义区分与防误触设计。',
       suggestedDurationSec: 90,
     },
   ];
@@ -186,6 +217,76 @@ function createSeedData(): AppStoreData {
       updatedAt: hoursAgo(72),
       owner: 'Amei (HRBP)',
     },
+    {
+      id: 'jd-be-003',
+      code: 'JD-2026-003',
+      title: '后端架构师（Go / 音视频任务编排）',
+      department: '基础平台研发部',
+      level: 'P7',
+      location: '北京 / 上海',
+      status: 'active',
+      currentVersion: 'v1.0',
+      responsibilities:
+        '1. 负责 AI 面试异步转写、模型评估编排与音视频文件存储服务架构设计；\n2. 保障高并发面试场景下的任务幂等性、隔离性与可观测性；\n3. 制定 API 安全鉴权与敏感数据脱敏落盘规范。',
+      requirements:
+        '1. 5 年以上 Go / Java 后端开发经验，具备分布式系统与高可用架构设计能力；\n2. 熟悉 PostgreSQL、Redis、消息队列及对象存储大文件分片上传方案；\n3. 有大模型推理网关或语音转写异步流水线经验者优先。',
+      keyDimensions: ['分布式架构与高可用', '异步任务与幂等治理', '性能排查深度', '数据安全规范'],
+      questions: jd3Questions,
+      versions: [
+        {
+          version: 'v1.0',
+          createdAt: hoursAgo(48),
+          title: '后端架构师（Go / 音视频任务编排）',
+          department: '基础平台研发部',
+          level: 'P7',
+          responsibilities:
+            '1. 负责 AI 面试异步转写、模型评估编排与音视频文件存储服务架构设计；\n2. 保障高并发面试场景下的任务幂等性、隔离性与可观测性；\n3. 制定 API 安全鉴权与敏感数据脱敏落盘规范。',
+          requirements:
+            '1. 5 年以上 Go / Java 后端开发经验，具备分布式系统与高可用架构设计能力；\n2. 熟悉 PostgreSQL、Redis、消息队列及对象存储大文件分片上传方案；\n3. 有大模型推理网关或语音转写异步流水线经验者优先。',
+          keyDimensions: ['分布式架构与高可用', '异步任务与幂等治理', '性能排查深度', '数据安全规范'],
+          questions: jd3Questions,
+          changeNote: '初始发布版本',
+        },
+      ],
+      createdAt: hoursAgo(48),
+      updatedAt: hoursAgo(48),
+      owner: 'Jerry (招聘负责人)',
+    },
+    {
+      id: 'jd-ux-004',
+      code: 'JD-2026-004',
+      title: '资深 B 端 UI/UX 设计师（设计系统方向）',
+      department: '体验设计中心',
+      level: 'P6',
+      location: '上海',
+      status: 'inactive',
+      currentVersion: 'v1.0',
+      responsibilities:
+        '1. 负责企业级管理门户视觉语言与组件库规范演进；\n2. 与产品及前端团队共创低噪音、高可读性的数据密集型工作台体验。',
+      requirements:
+        '1. 4 年以上 B 端 SaaS 产品设计经验，主导过完整 Design System 落地；\n2. 熟悉 Figma 变量系统与前端 Tailwind/Token 协作规范。',
+      keyDimensions: ['B端信息架构', '设计系统治理', '人机协同体验'],
+      questions: jd4Questions,
+      versions: [
+        {
+          version: 'v1.0',
+          createdAt: hoursAgo(168),
+          title: '资深 B 端 UI/UX 设计师（设计系统方向）',
+          department: '体验设计中心',
+          level: 'P6',
+          responsibilities:
+            '1. 负责企业级管理门户视觉语言与组件库规范演进；\n2. 与产品及前端团队共创低噪音、高可读性的数据密集型工作台体验。',
+          requirements:
+            '1. 4 年以上 B 端 SaaS 产品设计经验，主导过完整 Design System 落地；\n2. 熟悉 Figma 变量系统与前端 Tailwind/Token 协作规范。',
+          keyDimensions: ['B端信息架构', '设计系统治理', '人机协同体验'],
+          questions: jd4Questions,
+          changeNote: '初始发布版本（本期招聘已暂停）',
+        },
+      ],
+      createdAt: hoursAgo(168),
+      updatedAt: hoursAgo(120),
+      owner: 'Amei (HRBP)',
+    },
   ];
 
   const batches: ResumeBatch[] = [
@@ -198,8 +299,8 @@ function createSeedData(): AppStoreData {
       uploadedBy: 'Amei (HRBP)',
       uploadedAt: hoursAgo(58),
       status: 'completed',
-      totalCount: 3,
-      parsedCount: 3,
+      totalCount: 4,
+      parsedCount: 4,
       failedCount: 0,
     },
     {
@@ -223,6 +324,19 @@ function createSeedData(): AppStoreData {
       label: 'AI 产品首轮筛选批次',
       uploadedBy: 'Jerry (招聘负责人)',
       uploadedAt: hoursAgo(26),
+      status: 'completed',
+      totalCount: 2,
+      parsedCount: 2,
+      failedCount: 0,
+    },
+    {
+      id: 'batch-004',
+      batchCode: 'B20261205-01',
+      jdId: 'jd-be-003',
+      jdVersion: 'v1.0',
+      label: 'Go 架构师猎头定向推荐',
+      uploadedBy: 'Jerry (招聘负责人)',
+      uploadedAt: hoursAgo(8),
       status: 'completed',
       totalCount: 2,
       parsedCount: 2,
@@ -333,6 +447,60 @@ function createSeedData(): AppStoreData {
           operator: 'Amei (HRBP)',
           note: '组件工程能力突出，同意安排 AI 面试。',
           timestamp: hoursAgo(53),
+          previousState: 'pending',
+          nextState: 'approved',
+        },
+      ],
+      createdAt: hoursAgo(58),
+    },
+    {
+      id: 'cand-lu',
+      jdId: 'jd-fe-001',
+      jdVersion: 'v1.0',
+      batchId: 'batch-001',
+      batchCode: 'B20261201-01',
+      fileName: '陆景行_资深前端_5年.pdf',
+      fileSizeBytes: 215600,
+      name: '陆景行',
+      email: 'lu.jingxing@example.com',
+      phone: '137-8841-2099',
+      yearsOfExperience: '5.5年',
+      currentRole: '前端技术负责人 · 锐捷云协作',
+      education: '本科 · 华东师范大学 软件工程',
+      rawText:
+        '陆景行，5.5年前端开发经验，现任锐捷云协作前端技术负责人。负责企业在线培训与录播审核平台开发，核心栈 React、TypeScript、Vite、WebRTC。设计了前端状态机驱动的录播采集组件与大列表虚拟滚动方案，团队 6 人代码规范与 CI 卡点建设负责人。',
+      parseStatus: 'parsed',
+      aiStatus: 'recommend_pass',
+      aiSummary: '具备 5.5 年 React/TS 与录播采集实战经验，同时有 6 人团队规范治理经验，综合匹配度高。',
+      aiStrengths: [
+        '有录播采集组件与状态机设计实战经验，业务契合度高',
+        '负责 6 人前端团队代码规范与工程化治理',
+      ],
+      aiRisks: ['需核实其个人深度编码占比与架构落地细节'],
+      aiEvidenceQuotes: [
+        '设计了前端状态机驱动的录播采集组件与大列表虚拟滚动方案',
+        '团队 6 人代码规范与 CI 卡点建设负责人',
+      ],
+      aiScreenedAt: hoursAgo(56),
+      humanDecision: 'approved',
+      humanNote: '一线编码与带队经验兼备，已安排完成 AI 面试。',
+      humanReviewedBy: 'Amei (HRBP)',
+      humanReviewedAt: hoursAgo(52),
+      auditLogs: [
+        {
+          id: 'log-lu-1',
+          action: 'AI 简历预检',
+          operator: '系统 AI 初筛',
+          note: '基于 JD v1.0 生成建议：建议通过',
+          timestamp: hoursAgo(56),
+          nextState: 'recommend_pass',
+        },
+        {
+          id: 'log-lu-2',
+          action: '人工确认通过',
+          operator: 'Amei (HRBP)',
+          note: '一线编码与带队经验兼备，已安排完成 AI 面试。',
+          timestamp: hoursAgo(52),
           previousState: 'pending',
           nextState: 'approved',
         },
@@ -577,6 +745,90 @@ function createSeedData(): AppStoreData {
       ],
       createdAt: hoursAgo(26),
     },
+    {
+      id: 'cand-he',
+      jdId: 'jd-be-003',
+      jdVersion: 'v1.0',
+      batchId: 'batch-004',
+      batchCode: 'B20261205-01',
+      fileName: '何承宇_Go架构师_7年.pdf',
+      fileSizeBytes: 184200,
+      name: '何承宇',
+      email: 'he.chengyu@example.com',
+      phone: '138-9102-3374',
+      yearsOfExperience: '7年',
+      currentRole: '资深后端架构师 · 声网生态合作方',
+      education: '硕士 · 北京邮电大学 计算机科学与技术',
+      rawText:
+        '何承宇，7年 Go 与分布式高并发后端架构经验。负责云端音视频录制转码与 ASR 异步流水线调度平台，支撑日均 300 万分钟音视频分片上传与生命周期归档；主导 Redis + Kafka 幂等编排引擎，将任务重复消费率降至 0.01% 以下。',
+      parseStatus: 'parsed',
+      aiStatus: 'recommend_pass',
+      aiSummary: '7 年 Go 分布式与音视频异步流水线架构经验，核心栈与业务场景高度吻合。',
+      aiStrengths: [
+        '主导日均 300 万分钟音视频分片上传与 ASR 异步流水线，业务贴合度极高',
+        '具备高并发幂等编排与故障降级落地成果',
+      ],
+      aiRisks: ['期望薪资可能偏高，建议在初面后同步沟通职级预期'],
+      aiEvidenceQuotes: [
+        '支撑日均 300 万分钟音视频分片上传与生命周期归档',
+        '主导 Redis + Kafka 幂等编排引擎，将任务重复消费率降至 0.01% 以下',
+      ],
+      aiScreenedAt: hoursAgo(7),
+      humanDecision: 'approved',
+      humanNote: '高匹配度架构师候选人，待统一发送面试链接。',
+      humanReviewedBy: 'Jerry (招聘负责人)',
+      humanReviewedAt: hoursAgo(6),
+      auditLogs: [
+        {
+          id: 'log-he-1',
+          action: 'AI 简历预检',
+          operator: '系统 AI 初筛',
+          note: '基于 JD v1.0 生成建议：建议通过',
+          timestamp: hoursAgo(7),
+          nextState: 'recommend_pass',
+        },
+        {
+          id: 'log-he-2',
+          action: '人工确认通过',
+          operator: 'Jerry (招聘负责人)',
+          note: '高匹配度架构师候选人，待统一发送面试链接。',
+          timestamp: hoursAgo(6),
+          previousState: 'pending',
+          nextState: 'approved',
+        },
+      ],
+      createdAt: hoursAgo(8),
+    },
+    {
+      id: 'cand-song',
+      jdId: 'jd-be-003',
+      jdVersion: 'v1.0',
+      batchId: 'batch-004',
+      batchCode: 'B20261205-01',
+      fileName: '宋轶凡_后端开发_4年.txt',
+      fileSizeBytes: 11200,
+      name: '宋轶凡',
+      email: 'song.yifan@example.com',
+      phone: '135-6620-8103',
+      yearsOfExperience: '4年',
+      currentRole: '后端开发工程师 · 迅捷电商',
+      education: '本科 · 武汉大学 信息安全',
+      rawText:
+        '宋轶凡，4年 Go/Java 后端业务开发经验，负责电商订单中心与优惠券服务开发，熟悉 MySQL、Redis 与常规微服务接口治理；尚无音视频对象存储或大规模异步转写编排实践。',
+      parseStatus: 'parsed',
+      aiStatus: 'pending',
+      humanDecision: 'pending',
+      auditLogs: [
+        {
+          id: 'log-song-1',
+          action: '简历入库',
+          operator: 'Jerry (招聘负责人)',
+          note: '来自批次 B20261205-01，等待运行 AI 预检',
+          timestamp: hoursAgo(8),
+        },
+      ],
+      createdAt: hoursAgo(8),
+    },
   ];
 
   const invitations: InterviewInvitation[] = [
@@ -597,6 +849,26 @@ function createSeedData(): AppStoreData {
       expiresAt: hoursFromNow(22),
       createdBy: 'Amei (HRBP)',
       createdAt: hoursAgo(2),
+      accessCount: 0,
+      currentQuestionIndex: 0,
+    },
+    {
+      id: 'inv-zheng',
+      token: 'iv_zhenghaoran_pm2026',
+      candidateId: 'cand-zheng',
+      candidateName: '郑浩然',
+      candidateEmail: 'zheng.haoran@example.com',
+      jdId: 'jd-pm-002',
+      jdTitle: 'AI 应用产品经理（语音交互方向）',
+      jdVersion: 'v1.0',
+      batchId: 'batch-003',
+      batchCode: 'B20261202-01',
+      status: 'pending',
+      validHours: 48,
+      reconnectWindowMin: 15,
+      expiresAt: hoursFromNow(40),
+      createdBy: 'Jerry (招聘负责人)',
+      createdAt: hoursAgo(8),
       accessCount: 0,
       currentQuestionIndex: 0,
     },
@@ -655,10 +927,37 @@ function createSeedData(): AppStoreData {
       sessionId: 'sess-chen',
     },
     {
+      id: 'inv-lu',
+      token: 'iv_lujingxing_done03',
+      candidateId: 'cand-lu',
+      candidateName: '陆景行',
+      candidateEmail: 'lu.jingxing@example.com',
+      jdId: 'jd-fe-001',
+      jdTitle: '高级前端开发工程师（React / TypeScript）',
+      jdVersion: 'v1.0',
+      batchId: 'batch-001',
+      batchCode: 'B20261201-01',
+      status: 'completed',
+      validHours: 24,
+      reconnectWindowMin: 15,
+      expiresAt: hoursAgo(15),
+      createdBy: 'Amei (HRBP)',
+      createdAt: hoursAgo(46),
+      accessCount: 1,
+      lastAccessAt: hoursAgo(38),
+      startedAt: hoursAgo(38),
+      completedAt: hoursAgo(37.6),
+      currentQuestionIndex: 3,
+      consentedAt: hoursAgo(38),
+      deviceCheckPassedAt: hoursAgo(38),
+      deviceSummary: 'Studio Display Camera · Shure MV7',
+      sessionId: 'sess-lu',
+    },
+    {
       id: 'inv-expired-sample',
       token: 'iv_expired_sample03',
       candidateId: 'cand-lin',
-      candidateName: '林知远（历史失效链接示例）',
+      candidateName: '林知远（历史失效链接）',
       candidateEmail: 'lin.zhiyuan@example.com',
       jdId: 'jd-fe-001',
       jdTitle: '高级前端开发工程师（React / TypeScript）',
@@ -880,6 +1179,112 @@ function createSeedData(): AppStoreData {
         },
       ],
     },
+    {
+      id: 'sess-lu',
+      invitationId: 'inv-lu',
+      token: 'iv_lujingxing_done03',
+      candidateId: 'cand-lu',
+      candidateName: '陆景行',
+      jdId: 'jd-fe-001',
+      jdTitle: '高级前端开发工程师（React / TypeScript）',
+      jdVersion: 'v1.0',
+      batchId: 'batch-001',
+      batchCode: 'B20261201-01',
+      runStatus: 'completed',
+      startedAt: hoursAgo(38),
+      endedAt: hoursAgo(37.6),
+      totalDurationSec: 292,
+      answers: [
+        {
+          questionId: 'q-fe-1',
+          questionOrder: 1,
+          questionPrompt: jd1V1Questions[0].prompt,
+          questionCategory: '项目深挖',
+          jdVersion: 'v1.0',
+          startedAtSec: 6,
+          endedAtSec: 110,
+          durationSec: 104,
+          transcriptStatus: 'transcribed',
+          transcriptText:
+            '在锐捷云协作我们把培训录播和人工质检合在一个工作台里。之前列表页带波形图预览非常卡顿，我把业务状态按数据请求、筛选参数和本地交互拆成三层，使用虚拟滚动配合按需解码音频波形，万级记录滚动保持流畅，同时建立了前端性能基线卡点。',
+          transcriptConfidence: 0.95,
+          aiQuestionSummary: '具备清晰的分层架构思维和音视频列表渲染治理实战经验。',
+          aiKeyPoints: ['三层状态拆分清晰', '虚拟滚动与按需波形解码', '建立性能基线卡点'],
+          aiConcernNote: '',
+          hrNote: '工程方法论成熟，适合复杂中后台。',
+          hrTag: '亮点',
+        },
+        {
+          questionId: 'q-fe-2',
+          questionOrder: 2,
+          questionPrompt: jd1V1Questions[1].prompt,
+          questionCategory: '专业能力',
+          jdVersion: 'v1.0',
+          startedAtSec: 115,
+          endedAtSec: 198,
+          durationSec: 83,
+          transcriptStatus: 'transcribed',
+          transcriptText:
+            '表单和表格复用我主张“契约先于封装”，先定清楚只读展示和可编辑态的数据契约，再通过组合式子组件而不是巨型配置对象去扩展。重渲染方面优先消除顶层 Context 广播高频状态，把筛选草稿留在局部，必要时再做 memo。',
+          transcriptConfidence: 0.96,
+          aiQuestionSummary: '组件组合式设计与 Context 性能边界理解深入。',
+          aiKeyPoints: ['组合式组件优于巨型配置', '避免高频状态污染顶层 Context'],
+          aiConcernNote: '',
+          hrTag: '',
+        },
+        {
+          questionId: 'q-fe-3',
+          questionOrder: 3,
+          questionPrompt: jd1V1Questions[2].prompt,
+          questionCategory: '场景题',
+          jdVersion: 'v1.0',
+          startedAtSec: 204,
+          endedAtSec: 288,
+          durationSec: 84,
+          transcriptStatus: 'transcribed',
+          transcriptText:
+            '我们在线上做过录播采集状态机，核心是把设备权检、采集录制、分片上传三个生命周期解耦。网络断开时通过指数退避重试上传队列，并在 UI 顶部给出非阻断提示；如果设备彻底不可用，提供明确降级引导，确保已答题目进度在服务端持久化不丢失。',
+          transcriptConfidence: 0.94,
+          aiQuestionSummary: '具备真实线上录播状态机与指数退避重试经验，方案可落地性强。',
+          aiKeyPoints: ['设备权检/采集/上传三生命周期解耦', '指数退避重试与非阻断提示'],
+          aiConcernNote: '',
+          hrTag: '亮点',
+        },
+      ],
+      suspiciousHints: [],
+      aiFitSuggestion: 'recommend_next',
+      aiOverallSummary:
+        '候选人架构抽象与录播采集经验均表现优异，表达沉稳有条理，已完成 HR 人工复核并推进下一轮。',
+      aiStrengths: [
+        '具备音视频工作台性能治理与状态机解耦的完整落地经验',
+        '组件设计理念务实，工程规范意识突出',
+      ],
+      aiConcerns: ['复试可重点了解其对新技术栈与敏捷交付节奏的适应度'],
+      aiSuspiciousNote: '全程未触发任何异常行为线索。',
+      aiEvaluatedAt: hoursAgo(37.5),
+      hrReviewStatus: 'pass_to_next',
+      hrReviewComment: '表达沉稳、技术深度与业务场景高度吻合，已约用人部门 P7 技术复试。',
+      hrReviewedBy: 'Amei (HRBP)',
+      hrReviewedAt: hoursAgo(22),
+      auditLogs: [
+        {
+          id: 'slog-lu-1',
+          action: '完成 AI 视频面试',
+          operator: '陆景行',
+          note: '全部 3 题作答完毕，已生成逐题转写与 AI 复核参考',
+          timestamp: hoursAgo(37.6),
+        },
+        {
+          id: 'slog-lu-2',
+          action: 'HR 人工复核面试结果',
+          operator: 'Amei (HRBP)',
+          note: '表达沉稳、技术深度与业务场景高度吻合，已约用人部门 P7 技术复试。',
+          timestamp: hoursAgo(22),
+          previousState: 'pending',
+          nextState: 'pass_to_next',
+        },
+      ],
+    },
   ];
 
   return {
@@ -891,36 +1296,7 @@ function createSeedData(): AppStoreData {
   };
 }
 
-let storeCache: AppStoreData | null = null;
-
-export function loadStore(): AppStoreData {
-  if (storeCache) {
-    return storeCache;
-  }
-  ensureDirs();
-  if (fs.existsSync(STORE_PATH)) {
-    try {
-      const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      storeCache = JSON.parse(raw) as AppStoreData;
-      return storeCache;
-    } catch {
-      // Fallback to fresh seed if corrupted
-    }
-  }
-  storeCache = createSeedData();
-  saveStore(storeCache);
-  return storeCache;
-}
-
-export function saveStore(data: AppStoreData): void {
-  ensureDirs();
-  storeCache = data;
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, STORE_PATH);
-}
-
-export function computeSummary(data: AppStoreData): PortalSummary {
+export function computeSummary(data: MockStoreData): PortalSummary {
   const nowMs = Date.now();
   const activeInvitations = data.invitations.filter(
     (inv) =>

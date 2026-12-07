@@ -352,14 +352,22 @@ export function CandidateInterviewPage({
       setTtsLoading(true);
       try {
         const res = await api.getQuestionTts(token, idx);
-        const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
-        ttsAudioRef.current = audio;
-        audio.onplay = () => setTtsPlaying(true);
-        audio.onended = () => setTtsPlaying(false);
-        audio.onerror = () => setTtsPlaying(false);
-        await audio.play();
+        if (res.audioBase64 && res.mimeType) {
+          const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
+          ttsAudioRef.current = audio;
+          audio.onplay = () => setTtsPlaying(true);
+          audio.onended = () => setTtsPlaying(false);
+          audio.onerror = () => setTtsPlaying(false);
+          await audio.play();
+        } else if ('speechSynthesis' in window) {
+          const utter = new SpeechSynthesisUtterance(promptText);
+          utter.lang = 'zh-CN';
+          utter.onstart = () => setTtsPlaying(true);
+          utter.onend = () => setTtsPlaying(false);
+          utter.onerror = () => setTtsPlaying(false);
+          window.speechSynthesis.speak(utter);
+        }
       } catch {
-        // Fallback to browser Web Speech synthesis if server TTS unavailable
         if ('speechSynthesis' in window) {
           const utter = new SpeechSynthesisUtterance(promptText);
           utter.lang = 'zh-CN';
