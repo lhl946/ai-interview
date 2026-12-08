@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Layers,
+  ListOrdered,
   Plus,
   Search,
   Trash2,
@@ -33,6 +35,7 @@ import type {
   InterviewQuestion,
   JobDescription,
   QuestionCategory,
+  QuestionGroup,
   ResumeBatch,
 } from '../../types/interview';
 
@@ -56,7 +59,18 @@ interface QuestionDraft {
   suggestedDurationSec: number;
 }
 
+interface GroupDraft {
+  id: string;
+  title: string;
+  description: string;
+  questions: QuestionDraft[];
+}
+
 const CATEGORIES: QuestionCategory[] = ['专业能力', '项目深挖', '场景题', '通用素质'];
+
+function countGroupQuestions(groups?: QuestionGroup[]): number {
+  return (groups || []).reduce((sum, g) => sum + g.questions.length, 0);
+}
 
 export function JDManagementPage({
   jds,
@@ -131,6 +145,7 @@ export function JDManagementPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingJd, setEditingJd] = useState<JobDescription | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [editorQuestionTab, setEditorQuestionTab] = useState<'standalone' | 'groups'>('standalone');
 
   const [title, setTitle] = useState('');
   const [department, setDepartment] = useState('');
@@ -141,10 +156,12 @@ export function JDManagementPage({
   const [dimensionsText, setDimensionsText] = useState('');
   const [changeNote, setChangeNote] = useState('');
   const [questionsDraft, setQuestionsDraft] = useState<QuestionDraft[]>([]);
+  const [groupsDraft, setGroupsDraft] = useState<GroupDraft[]>([]);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
 
   const openCreateModal = () => {
     setEditingJd(null);
+    setEditorQuestionTab('standalone');
     setTitle('');
     setDepartment('智能交互研发部');
     setLevel('P6');
@@ -155,18 +172,20 @@ export function JDManagementPage({
     setChangeNote('');
     setQuestionsDraft([
       {
-        id: `draft-${Date.now()}-1`,
+        id: `draft-q-${Date.now()}-1`,
         category: '项目深挖',
         prompt: '',
         evaluationPoints: '',
         suggestedDurationSec: 120,
       },
     ]);
+    setGroupsDraft([]);
     setModalOpen(true);
   };
 
-  const openEditModal = (jd: JobDescription) => {
+  const openEditModal = (jd: JobDescription, initialTab: 'standalone' | 'groups' = 'standalone') => {
     setEditingJd(jd);
+    setEditorQuestionTab(initialTab);
     setTitle(jd.title);
     setDepartment(jd.department);
     setLevel(jd.level);
@@ -184,6 +203,22 @@ export function JDManagementPage({
         suggestedDurationSec: q.suggestedDurationSec,
       }))
     );
+    setGroupsDraft(
+      (jd.questionGroups || []).map((g) => ({
+        id: g.id,
+        title: g.title,
+        description: g.description || '',
+        questions: [...g.questions]
+          .sort((a, b) => a.order - b.order)
+          .map((q) => ({
+            id: q.id,
+            category: q.category,
+            prompt: q.prompt,
+            evaluationPoints: q.evaluationPoints,
+            suggestedDurationSec: q.suggestedDurationSec,
+          })),
+      }))
+    );
     setModalOpen(true);
   };
 
@@ -198,11 +233,12 @@ export function JDManagementPage({
     }
   };
 
-  const addQuestionRow = () => {
+  // Standalone question helpers
+  const addStandaloneQuestion = () => {
     setQuestionsDraft((prev) => [
       ...prev,
       {
-        id: `draft-${Date.now()}-${prev.length + 1}`,
+        id: `draft-q-${Date.now()}-${prev.length + 1}`,
         category: '专业能力',
         prompt: '',
         evaluationPoints: '',
@@ -211,20 +247,86 @@ export function JDManagementPage({
     ]);
   };
 
-  const moveQuestion = (index: number, direction: -1 | 1) => {
-    setQuestionsDraft((prev) => {
-      const target = index + direction;
-      if (target < 0 || target >= prev.length) return prev;
-      const copy = [...prev];
-      const temp = copy[index];
-      copy[index] = copy[target];
-      copy[target] = temp;
-      return copy;
-    });
+  const removeStandaloneQuestion = (index: number) => {
+    setQuestionsDraft((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const removeQuestion = (index: number) => {
-    setQuestionsDraft((prev) => prev.filter((_, idx) => idx !== index));
+  // Ordered group helpers
+  const addQuestionGroup = () => {
+    const now = Date.now();
+    setGroupsDraft((prev) => [
+      ...prev,
+      {
+        id: `draft-grp-${now}`,
+        title: `追问有序题组 ${prev.length + 1}`,
+        description: '',
+        questions: [
+          {
+            id: `draft-gq-${now}-1`,
+            category: '场景题',
+            prompt: '',
+            evaluationPoints: '',
+            suggestedDurationSec: 90,
+          },
+          {
+            id: `draft-gq-${now}-2`,
+            category: '场景题',
+            prompt: '',
+            evaluationPoints: '',
+            suggestedDurationSec: 90,
+          },
+        ],
+      },
+    ]);
+  };
+
+  const removeQuestionGroup = (groupIdx: number) => {
+    setGroupsDraft((prev) => prev.filter((_, idx) => idx !== groupIdx));
+  };
+
+  const addQuestionToGroup = (groupIdx: number) => {
+    setGroupsDraft((prev) =>
+      prev.map((g, idx) =>
+        idx === groupIdx
+          ? {
+              ...g,
+              questions: [
+                ...g.questions,
+                {
+                  id: `draft-gq-${Date.now()}-${g.questions.length + 1}`,
+                  category: '场景题',
+                  prompt: '',
+                  evaluationPoints: '',
+                  suggestedDurationSec: 90,
+                },
+              ],
+            }
+          : g
+      )
+    );
+  };
+
+  const moveQuestionInGroup = (groupIdx: number, qIdx: number, direction: -1 | 1) => {
+    setGroupsDraft((prev) =>
+      prev.map((g, idx) => {
+        if (idx !== groupIdx) return g;
+        const target = qIdx + direction;
+        if (target < 0 || target >= g.questions.length) return g;
+        const nextQs = [...g.questions];
+        const tmp = nextQs[qIdx];
+        nextQs[qIdx] = nextQs[target];
+        nextQs[target] = tmp;
+        return { ...g, questions: nextQs };
+      })
+    );
+  };
+
+  const removeQuestionFromGroup = (groupIdx: number, qIdx: number) => {
+    setGroupsDraft((prev) =>
+      prev.map((g, idx) =>
+        idx === groupIdx ? { ...g, questions: g.questions.filter((_, i) => i !== qIdx) } : g
+      )
+    );
   };
 
   const handleSaveJd = async () => {
@@ -236,9 +338,18 @@ export function JDManagementPage({
       toast.warning('请填写任职要求');
       return;
     }
-    const validQuestions = questionsDraft.filter((q) => q.prompt.trim());
-    if (validQuestions.length === 0) {
-      toast.warning('请至少配置 1 道面试问题');
+
+    const validStandalone = questionsDraft.filter((q) => q.prompt.trim());
+    const validGroups = groupsDraft
+      .map((g) => ({
+        ...g,
+        title: g.title.trim() || '未命名有序题组',
+        questions: g.questions.filter((q) => q.prompt.trim()),
+      }))
+      .filter((g) => g.questions.length > 0);
+
+    if (validStandalone.length === 0 && validGroups.length === 0) {
+      toast.warning('请至少配置 1 道独立题或 1 个包含题目的有序题组');
       return;
     }
 
@@ -255,7 +366,8 @@ export function JDManagementPage({
           .split(/[、,，\n]/)
           .map((s) => s.trim())
           .filter(Boolean),
-        questions: validQuestions,
+        questions: validStandalone,
+        questionGroups: validGroups,
         changeNote: changeNote.trim(),
       };
 
@@ -289,7 +401,7 @@ export function JDManagementPage({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eaecf0] px-5 py-3.5">
             <div className="flex items-center gap-1.5">
               <h2 className="text-[15px] font-semibold text-[#101828]">JD 与题库列表</h2>
-              <HelpTip content="点击职位行或「详情」进入独立页面查看职责、题库与版本快照；修改核心要求或题目将自动递增版本号，历史批次引用不受覆盖。" />
+              <HelpTip content="点击职位行或「详情」进入独立页面配置独立题与有序题组；修改核心要求、题目或题组顺序将自动递增版本号，历史批次引用不受覆盖。" />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -345,7 +457,7 @@ export function JDManagementPage({
                   <TableHead>职位名称</TableHead>
                   <TableHead>部门 / 职级</TableHead>
                   <TableHead>版本</TableHead>
-                  <TableHead>题数</TableHead>
+                  <TableHead>题库构成</TableHead>
                   <TableHead>关联批次</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>操作</TableHead>
@@ -362,6 +474,7 @@ export function JDManagementPage({
                   pagedJds.map((jd) => {
                     const jdBatches = batches.filter((b) => b.jdId === jd.id);
                     const jdCands = candidates.filter((c) => c.jdId === jd.id);
+                    const groupCount = (jd.questionGroups || []).length;
 
                     return (
                       <TableRow
@@ -386,8 +499,9 @@ export function JDManagementPage({
                         <TableCell className="whitespace-nowrap">
                           <Badge color="brand">{jd.currentVersion}</Badge>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap tabular-nums">
-                          {jd.questions.length} 题
+                        <TableCell className="whitespace-nowrap tabular-nums text-[12.5px] text-[#344054]">
+                          {jd.questions.length} 独立
+                          {groupCount > 0 ? ` · ${groupCount} 题组` : ''}
                         </TableCell>
                         <TableCell
                           className="whitespace-nowrap"
@@ -545,7 +659,7 @@ export function JDManagementPage({
                     : 'border-transparent text-[#667085] hover:text-[#101828]'
                 }`}
               >
-                岗位要求与面试题 ({detailJd.questions.length})
+                岗位要求与题库 ({detailJd.questions.length + countGroupQuestions(detailJd.questionGroups)})
               </button>
               <button
                 type="button"
@@ -590,78 +704,207 @@ export function JDManagementPage({
                 </div>
               </div>
 
-              <div className="lg:col-span-7">
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#101828]">
-                    <span>面试题目</span>
-                    <HelpTip content="候选人仅看到题目内容与建议时长，考察要点仅 HR 与 AI 复核可见。点击右侧可横向对比不同候选人在同一题上的回答。" />
+              <div className="space-y-5 lg:col-span-7">
+                {/* Top Pool Bar with Pending AIIV-01 Rule Note */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[14px] font-semibold text-[#101828]">可用题库配置</span>
+                    <Badge color="gray">抽题规则待拍板</Badge>
+                    <HelpTip content="每场抽几题、题组按「一组」还是按组内题数计数、是否按考察点设配额以及题库不足策略仍在 AIIV-01 确认中，当前仅维护独立题与有序题组结构，不预设默认抽题参数。" />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(detailJd)}
-                    className="text-[12.5px] font-medium text-[#465fff] hover:text-[#364ce6]"
-                  >
-                    编辑题目
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(detailJd, 'standalone')}
+                      className="text-[12.5px] font-medium text-[#465fff] hover:text-[#364ce6]"
+                    >
+                      配置独立题
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(detailJd, 'groups')}
+                      className="text-[12.5px] font-medium text-[#465fff] hover:text-[#364ce6]"
+                    >
+                      调整有序题组
+                    </button>
+                  </div>
                 </div>
 
-                <div className="divide-y divide-[#eaecf0] rounded-lg border border-[#e4e7ec]">
-                  {detailJd.questions.map((q: InterviewQuestion) => {
-                    const expanded = Boolean(expandedQuestionIds[q.id]);
-                    return (
-                      <div key={q.id} className="p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[12px] text-[#667085]">
-                            <span className="font-mono font-semibold text-[#465fff] tabular-nums">
-                              Q{q.order}
-                            </span>
-                            <span>·</span>
-                            <span>{q.category}</span>
-                            <span>·</span>
-                            <span className="tabular-nums">{q.suggestedDurationSec}s</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {q.evaluationPoints && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedQuestionIds((prev) => ({
-                                    ...prev,
-                                    [q.id]: !prev[q.id],
-                                  }))
-                                }
-                                className="inline-flex items-center gap-0.5 text-[12px] text-[#667085] hover:text-[#101828]"
-                              >
-                                考察要点
-                                {expanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
+                {/* Section 1: Standalone Questions */}
+                <div>
+                  <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-[#344054]">
+                    <Layers className="h-3.5 w-3.5 text-[#667085]" />
+                    <span>独立题 ({detailJd.questions.length})</span>
+                    <HelpTip content="可单独随机抽取，面试时独立题的提问先后可随对话自然调整，不要求 AI 机械念题。" />
+                  </div>
+
+                  {detailJd.questions.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-[#d0d5dd] px-4 py-5 text-center text-[12.5px] text-[#667085]">
+                      暂未配置独立题
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#eaecf0] rounded-lg border border-[#e4e7ec]">
+                      {detailJd.questions.map((q: InterviewQuestion) => {
+                        const expanded = Boolean(expandedQuestionIds[q.id]);
+                        return (
+                          <div key={q.id} className="p-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-[12px] text-[#667085]">
+                                <span className="font-mono font-semibold text-[#465fff] tabular-nums">
+                                  独立 {q.order}
+                                </span>
+                                <span>·</span>
+                                <span>{q.category}</span>
+                                <span>·</span>
+                                <span className="tabular-nums">{q.suggestedDurationSec}s</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {q.evaluationPoints && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedQuestionIds((prev) => ({
+                                        ...prev,
+                                        [q.id]: !prev[q.id],
+                                      }))
+                                    }
+                                    className="inline-flex items-center gap-0.5 text-[12px] text-[#667085] hover:text-[#101828]"
+                                  >
+                                    考察要点
+                                    {expanded ? (
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
                                 )}
-                              </button>
+                                <ActionBadge
+                                  onClick={() =>
+                                    onOpenCompareForQuestion(
+                                      detailJd.id,
+                                      detailJd.versions[0]?.version || detailJd.currentVersion,
+                                      q.id
+                                    )
+                                  }
+                                >
+                                  回答对比
+                                </ActionBadge>
+                              </div>
+                            </div>
+                            <p className="mt-1.5 text-[13px] font-medium text-[#101828]">
+                              {q.prompt}
+                            </p>
+                            {expanded && q.evaluationPoints && (
+                              <p className="mt-2 rounded-md bg-[#f9fafb] px-2.5 py-1.5 text-[12px] text-[#475467]">
+                                {q.evaluationPoints}
+                              </p>
                             )}
-                            <ActionBadge
-                              onClick={() =>
-                                onOpenCompareForQuestion(
-                                  detailJd.id,
-                                  detailJd.versions[0]?.version || detailJd.currentVersion,
-                                  q.id
-                                )
-                              }
-                            >
-                              回答对比
-                            </ActionBadge>
                           </div>
-                        </div>
-                        <p className="mt-1.5 text-[13px] font-medium text-[#101828]">{q.prompt}</p>
-                        {expanded && q.evaluationPoints && (
-                          <p className="mt-2 rounded-md bg-[#f9fafb] px-2.5 py-1.5 text-[12px] text-[#475467]">
-                            {q.evaluationPoints}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Ordered Dependent Question Groups */}
+                <div>
+                  <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-[#344054]">
+                    <ListOrdered className="h-3.5 w-3.5 text-[#465fff]" />
+                    <span>有序题组 ({(detailJd.questionGroups || []).length})</span>
+                    <HelpTip content="强依赖题组：每场抽题时作为完整整体抽取，抽中后必须严格按照 HR 指定的组内顺序（1 → N）连续提问，不得拆散或倒序。" />
+                  </div>
+
+                  {(detailJd.questionGroups || []).length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-[#d0d5dd] px-4 py-5 text-center text-[12.5px] text-[#667085]">
+                      暂未配置有序题组
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {(detailJd.questionGroups || []).map((grp) => {
+                        const orderedQs = [...grp.questions].sort((a, b) => a.order - b.order);
+                        return (
+                          <div
+                            key={grp.id}
+                            className="overflow-hidden rounded-lg border border-[#d9e1ff] bg-white"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eaecf0] bg-[#f8faff] px-3.5 py-2.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13px] font-semibold text-[#101828]">
+                                  {grp.title}
+                                </span>
+                                <Badge color="brand">
+                                  整体抽取 · 严序 1→{orderedQs.length}
+                                </Badge>
+                              </div>
+                              <span className="font-mono text-[11.5px] text-[#98a2b3]">
+                                {grp.id}
+                              </span>
+                            </div>
+
+                            <div className="divide-y divide-[#eaecf0]">
+                              {orderedQs.map((q, idx) => {
+                                const expanded = Boolean(expandedQuestionIds[q.id]);
+                                return (
+                                  <div key={q.id} className="p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 text-[12px] text-[#667085]">
+                                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-[#eef2ff] px-1.5 font-mono text-[11.5px] font-semibold text-[#465fff] tabular-nums">
+                                          {idx + 1}/{orderedQs.length}
+                                        </span>
+                                        <span>{q.category}</span>
+                                        <span>·</span>
+                                        <span className="tabular-nums">{q.suggestedDurationSec}s</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        {q.evaluationPoints && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedQuestionIds((prev) => ({
+                                                ...prev,
+                                                [q.id]: !prev[q.id],
+                                              }))
+                                            }
+                                            className="inline-flex items-center gap-0.5 text-[12px] text-[#667085] hover:text-[#101828]"
+                                          >
+                                            考察要点
+                                            {expanded ? (
+                                              <ChevronUp className="h-3.5 w-3.5" />
+                                            ) : (
+                                              <ChevronDown className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        )}
+                                        <ActionBadge
+                                          onClick={() =>
+                                            onOpenCompareForQuestion(
+                                              detailJd.id,
+                                              detailJd.versions[0]?.version || detailJd.currentVersion,
+                                              q.id
+                                            )
+                                          }
+                                        >
+                                          回答对比
+                                        </ActionBadge>
+                                      </div>
+                                    </div>
+                                    <p className="mt-1.5 text-[13px] font-medium text-[#101828]">
+                                      {q.prompt}
+                                    </p>
+                                    {expanded && q.evaluationPoints && (
+                                      <p className="mt-2 rounded-md bg-[#f9fafb] px-2.5 py-1.5 text-[12px] text-[#475467]">
+                                        {q.evaluationPoints}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -727,7 +970,7 @@ export function JDManagementPage({
         onClose={() => {
           if (!submitting) setModalOpen(false);
         }}
-        title={editingJd ? `编辑 JD 与面试题目（${editingJd.currentVersion}）` : '新建职位 JD'}
+        title={editingJd ? `编辑 JD 与题库（${editingJd.currentVersion}）` : '新建职位 JD'}
         maxWidthClass="max-w-3xl"
         footer={
           <>
@@ -809,7 +1052,7 @@ export function JDManagementPage({
             <div>
               <label className="mb-1 block text-[12.5px] font-medium text-[#344054]">岗位职责</label>
               <textarea
-                rows={4}
+                rows={3}
                 value={responsibilities}
                 onChange={(e) => setResponsibilities(e.target.value)}
                 className="w-full rounded-lg border border-[#d0d5dd] px-3 py-2 text-[13px] focus:border-[#465fff] focus:outline-none"
@@ -820,7 +1063,7 @@ export function JDManagementPage({
                 任职要求 <span className="text-red-500">*</span>
               </label>
               <textarea
-                rows={4}
+                rows={3}
                 value={requirements}
                 onChange={(e) => setRequirements(e.target.value)}
                 className="w-full rounded-lg border border-[#d0d5dd] px-3 py-2 text-[13px] focus:border-[#465fff] focus:outline-none"
@@ -837,135 +1080,363 @@ export function JDManagementPage({
                 type="text"
                 value={changeNote}
                 onChange={(e) => setChangeNote(e.target.value)}
-                placeholder="修改核心要求或题目将自动递增版本号"
+                placeholder="修改核心要求、独立题或有序题组顺序将自动递增版本号"
                 className="w-full rounded-lg border border-[#d0d5dd] px-3 py-1.5 text-[13px] focus:border-[#465fff] focus:outline-none"
               />
             </div>
           )}
 
+          {/* Question Configuration: Standalone vs Ordered Groups */}
           <div className="border-t border-[#eaecf0] pt-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <div className="text-[13.5px] font-semibold text-[#101828]">面试问题</div>
-              <button
-                type="button"
-                onClick={addQuestionRow}
-                className="inline-flex items-center gap-1 rounded-md border border-[#d0d5dd] px-2.5 py-1 text-[12px] font-medium text-[#344054] hover:border-[#465fff] hover:text-[#465fff]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                添加题目
-              </button>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex items-center rounded-lg border border-[#d0d5dd] bg-[#f9fafb] p-0.5 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setEditorQuestionTab('standalone')}
+                    className={`rounded-md px-2.5 py-1 font-medium whitespace-nowrap ${
+                      editorQuestionTab === 'standalone'
+                        ? 'bg-white text-[#101828] shadow-xs'
+                        : 'text-[#667085] hover:text-[#101828]'
+                    }`}
+                  >
+                    独立题 ({questionsDraft.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorQuestionTab('groups')}
+                    className={`rounded-md px-2.5 py-1 font-medium whitespace-nowrap ${
+                      editorQuestionTab === 'groups'
+                        ? 'bg-white text-[#101828] shadow-xs'
+                        : 'text-[#667085] hover:text-[#101828]'
+                    }`}
+                  >
+                    有序题组 ({groupsDraft.length})
+                  </button>
+                </div>
+                <HelpTip content="独立题可单独抽取且提问顺序可随对话调整；有序题组作为整体抽取并严格按组内顺序提问。抽题数量/配额等规则参数在 AIIV-01 中待拍板，此处暂不配置固定规则。" />
+              </div>
+
+              {editorQuestionTab === 'standalone' ? (
+                <button
+                  type="button"
+                  onClick={addStandaloneQuestion}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#d0d5dd] px-2.5 py-1 text-[12px] font-medium text-[#344054] hover:border-[#465fff] hover:text-[#465fff]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加独立题
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={addQuestionGroup}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#465fff] bg-[#eef2ff] px-2.5 py-1 text-[12px] font-medium text-[#465fff] hover:bg-[#e0e7ff]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新建有序题组
+                </button>
+              )}
             </div>
 
-            <div className="space-y-3">
-              {questionsDraft.map((q, idx) => (
-                <div
-                  key={q.id}
-                  className="space-y-2 rounded-lg border border-[#e4e7ec] bg-[#f9fafb] p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[12.5px] font-semibold text-[#465fff] tabular-nums">
-                        Q{idx + 1}
-                      </span>
-                      <select
-                        value={q.category}
+            {editorQuestionTab === 'standalone' ? (
+              questionsDraft.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[#d0d5dd] py-6 text-center text-[12.5px] text-[#667085]">
+                  暂无独立题，点击右上角「添加独立题」新增
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {questionsDraft.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="space-y-2 rounded-lg border border-[#e4e7ec] bg-[#f9fafb] p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[12px] font-semibold text-[#465fff] tabular-nums">
+                            独立 {idx + 1}
+                          </span>
+                          <select
+                            value={q.category}
+                            onChange={(e) =>
+                              setQuestionsDraft((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx
+                                    ? { ...item, category: e.target.value as QuestionCategory }
+                                    : item
+                                )
+                              )
+                            }
+                            className="rounded border border-[#d0d5dd] bg-white px-2 py-1 text-[12px]"
+                          >
+                            {CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-1 text-[12px] text-[#667085]">
+                            <input
+                              type="number"
+                              min={30}
+                              max={300}
+                              step={15}
+                              value={q.suggestedDurationSec}
+                              onChange={(e) =>
+                                setQuestionsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, suggestedDurationSec: Number(e.target.value) || 90 }
+                                      : item
+                                  )
+                                )
+                              }
+                              className="w-16 rounded border border-[#d0d5dd] bg-white px-1.5 py-0.5 text-center font-mono text-[12px] tabular-nums"
+                            />
+                            <span>秒</span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removeStandaloneQuestion(idx)}
+                          aria-label="删除独立题"
+                          className="rounded p-1 text-red-500 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={q.prompt}
                         onChange={(e) =>
                           setQuestionsDraft((prev) =>
                             prev.map((item, i) =>
-                              i === idx
-                                ? { ...item, category: e.target.value as QuestionCategory }
-                                : item
+                              i === idx ? { ...item, prompt: e.target.value } : item
                             )
                           )
                         }
-                        className="rounded border border-[#d0d5dd] bg-white px-2 py-1 text-[12px]"
-                      >
-                        {CATEGORIES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex items-center gap-1 text-[12px] text-[#667085]">
+                        placeholder="独立题目内容"
+                        className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1.5 text-[13px] focus:border-[#465fff] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={q.evaluationPoints}
+                        onChange={(e) =>
+                          setQuestionsDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, evaluationPoints: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="考察要点（选填，仅 HR 与 AI 参考）"
+                        className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1 text-[12px] text-[#475467] focus:border-[#465fff] focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : groupsDraft.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[#d0d5dd] py-6 text-center text-[12.5px] text-[#667085]">
+                暂无有序题组，点击右上角「新建有序题组」创建强依赖追问组
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {groupsDraft.map((grp, gIdx) => (
+                  <div
+                    key={grp.id}
+                    className="rounded-lg border border-[#c7d2fe] bg-[#f8faff] p-3.5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-1 min-w-[200px] items-center gap-2">
+                        <Badge color="brand">题组 {gIdx + 1}</Badge>
                         <input
-                          type="number"
-                          min={30}
-                          max={300}
-                          step={15}
-                          value={q.suggestedDurationSec}
+                          type="text"
+                          value={grp.title}
                           onChange={(e) =>
-                            setQuestionsDraft((prev) =>
+                            setGroupsDraft((prev) =>
                               prev.map((item, i) =>
-                                i === idx
-                                  ? { ...item, suggestedDurationSec: Number(e.target.value) || 90 }
-                                  : item
+                                i === gIdx ? { ...item, title: e.target.value } : item
                               )
                             )
                           }
-                          className="w-16 rounded border border-[#d0d5dd] bg-white px-1.5 py-0.5 text-center font-mono text-[12px] tabular-nums"
+                          placeholder="有序题组名称（例如：音视频与弱网恢复追问组）"
+                          className="flex-1 rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1 text-[13px] font-medium text-[#101828] focus:border-[#465fff] focus:outline-none"
                         />
-                        <span>秒</span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => addQuestionToGroup(gIdx)}
+                          className="inline-flex items-center gap-1 rounded border border-[#d0d5dd] bg-white px-2 py-1 text-[12px] font-medium text-[#344054] hover:border-[#465fff] hover:text-[#465fff]"
+                        >
+                          <Plus className="h-3 w-3" />
+                          组内加题
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeQuestionGroup(gIdx)}
+                          aria-label="删除整个题组"
+                          className="rounded p-1 text-red-500 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveQuestion(idx, -1)}
-                        aria-label="上移"
-                        className="rounded p-1 text-[#667085] hover:bg-white hover:text-[#101828] disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === questionsDraft.length - 1}
-                        onClick={() => moveQuestion(idx, 1)}
-                        aria-label="下移"
-                        className="rounded p-1 text-[#667085] hover:bg-white hover:text-[#101828] disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={questionsDraft.length <= 1}
-                        onClick={() => removeQuestion(idx)}
-                        aria-label="删除"
-                        className="rounded p-1 text-red-500 hover:bg-red-50 disabled:opacity-30"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                    <div className="space-y-2.5">
+                      {grp.questions.map((q, qIdx) => (
+                        <div
+                          key={q.id}
+                          className="space-y-2 rounded-md border border-[#e4e7ec] bg-white p-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex h-5 items-center rounded bg-[#eef2ff] px-1.5 font-mono text-[11.5px] font-semibold text-[#465fff] tabular-nums">
+                                组内第 {qIdx + 1} 题
+                              </span>
+                              <select
+                                value={q.category}
+                                onChange={(e) =>
+                                  setGroupsDraft((prev) =>
+                                    prev.map((gItem, i) =>
+                                      i === gIdx
+                                        ? {
+                                            ...gItem,
+                                            questions: gItem.questions.map((qq, qi) =>
+                                              qi === qIdx
+                                                ? { ...qq, category: e.target.value as QuestionCategory }
+                                                : qq
+                                            ),
+                                          }
+                                        : gItem
+                                    )
+                                  )
+                                }
+                                className="rounded border border-[#d0d5dd] bg-white px-2 py-0.5 text-[12px]"
+                              >
+                                {CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="flex items-center gap-1 text-[12px] text-[#667085]">
+                                <input
+                                  type="number"
+                                  min={30}
+                                  max={300}
+                                  step={15}
+                                  value={q.suggestedDurationSec}
+                                  onChange={(e) =>
+                                    setGroupsDraft((prev) =>
+                                      prev.map((gItem, i) =>
+                                        i === gIdx
+                                          ? {
+                                              ...gItem,
+                                              questions: gItem.questions.map((qq, qi) =>
+                                                qi === qIdx
+                                                  ? {
+                                                      ...qq,
+                                                      suggestedDurationSec:
+                                                        Number(e.target.value) || 90,
+                                                    }
+                                                  : qq
+                                              ),
+                                            }
+                                          : gItem
+                                      )
+                                    )
+                                  }
+                                  className="w-14 rounded border border-[#d0d5dd] bg-white px-1 py-0.5 text-center font-mono text-[12px] tabular-nums"
+                                />
+                                <span>秒</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={qIdx === 0}
+                                onClick={() => moveQuestionInGroup(gIdx, qIdx, -1)}
+                                aria-label="组内上移"
+                                title="组内上移"
+                                className="rounded p-1 text-[#667085] hover:bg-[#f2f4f7] hover:text-[#101828] disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={qIdx === grp.questions.length - 1}
+                                onClick={() => moveQuestionInGroup(gIdx, qIdx, 1)}
+                                aria-label="组内下移"
+                                title="组内下移"
+                                className="rounded p-1 text-[#667085] hover:bg-[#f2f4f7] hover:text-[#101828] disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={grp.questions.length <= 1}
+                                onClick={() => removeQuestionFromGroup(gIdx, qIdx)}
+                                aria-label="删除组内题目"
+                                className="rounded p-1 text-red-500 hover:bg-red-50 disabled:opacity-30"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <textarea
+                            rows={2}
+                            value={q.prompt}
+                            onChange={(e) =>
+                              setGroupsDraft((prev) =>
+                                prev.map((gItem, i) =>
+                                  i === gIdx
+                                    ? {
+                                        ...gItem,
+                                        questions: gItem.questions.map((qq, qi) =>
+                                          qi === qIdx ? { ...qq, prompt: e.target.value } : qq
+                                        ),
+                                      }
+                                    : gItem
+                                )
+                              )
+                            }
+                            placeholder={`组内第 ${qIdx + 1} 题内容`}
+                            className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1.5 text-[13px] focus:border-[#465fff] focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={q.evaluationPoints}
+                            onChange={(e) =>
+                              setGroupsDraft((prev) =>
+                                prev.map((gItem, i) =>
+                                  i === gIdx
+                                    ? {
+                                        ...gItem,
+                                        questions: gItem.questions.map((qq, qi) =>
+                                          qi === qIdx
+                                            ? { ...qq, evaluationPoints: e.target.value }
+                                            : qq
+                                        ),
+                                      }
+                                    : gItem
+                                )
+                              )
+                            }
+                            placeholder="考察要点（选填）"
+                            className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1 text-[12px] text-[#475467] focus:border-[#465fff] focus:outline-none"
+                          />
+                        </div>
+                      ))}
                     </div>
                   </div>
-
-                  <textarea
-                    rows={2}
-                    value={q.prompt}
-                    onChange={(e) =>
-                      setQuestionsDraft((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, prompt: e.target.value } : item))
-                      )
-                    }
-                    placeholder="面试题目内容"
-                    className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1.5 text-[13px] focus:border-[#465fff] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={q.evaluationPoints}
-                    onChange={(e) =>
-                      setQuestionsDraft((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, evaluationPoints: e.target.value } : item
-                        )
-                      )
-                    }
-                    placeholder="考察要点（选填，仅 HR 与 AI 参考）"
-                    className="w-full rounded-md border border-[#d0d5dd] bg-white px-2.5 py-1 text-[12px] text-[#475467] focus:border-[#465fff] focus:outline-none"
-                  />
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </Modal>
@@ -990,26 +1461,30 @@ export function JDManagementPage({
           {detailJd?.versions
             .slice()
             .reverse()
-            .map((v) => (
-              <div key={v.version} className="rounded-lg border border-[#e4e7ec] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Badge color={v.version === detailJd.currentVersion ? 'brand' : 'gray'}>
-                      {v.version}
-                    </Badge>
-                    <span className="text-[12.5px] text-[#667085] tabular-nums">
-                      {formatDateTime(v.createdAt)}
+            .map((v) => {
+              const gCount = (v.questionGroups || []).length;
+              const totalQ = v.questions.length + countGroupQuestions(v.questionGroups);
+              return (
+                <div key={v.version} className="rounded-lg border border-[#e4e7ec] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge color={v.version === detailJd.currentVersion ? 'brand' : 'gray'}>
+                        {v.version}
+                      </Badge>
+                      <span className="text-[12.5px] text-[#667085] tabular-nums">
+                        {formatDateTime(v.createdAt)}
+                      </span>
+                    </div>
+                    <span className="text-[12px] text-[#667085] tabular-nums">
+                      {v.questions.length} 独立 · {gCount} 题组（共 {totalQ} 题）
                     </span>
                   </div>
-                  <span className="text-[12px] text-[#667085] tabular-nums">
-                    {v.questions.length} 道题
-                  </span>
+                  {v.changeNote && (
+                    <p className="mt-1.5 text-[13px] text-[#1d2939]">{v.changeNote}</p>
+                  )}
                 </div>
-                {v.changeNote && (
-                  <p className="mt-1.5 text-[13px] text-[#1d2939]">{v.changeNote}</p>
-                )}
-              </div>
-            ))}
+              );
+            })}
         </div>
       </Modal>
     </div>

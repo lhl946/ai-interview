@@ -5,6 +5,7 @@ import { Badge } from '../../components/ui/badge/Badge';
 import { HelpTip } from '../../components/ui/popover/HelpTip';
 import { formatDuration } from '../../lib/format';
 import type {
+  InterviewQuestion,
   InterviewSession,
   JobDescription,
   QuestionAnswerRecord,
@@ -19,6 +20,13 @@ interface AnswerComparisonPageProps {
   initialVersion?: string;
   initialQuestionId?: string;
   onGoReviewSession: (sessionId: string) => void;
+}
+
+interface FlattenedQuestion extends InterviewQuestion {
+  sourceType: 'standalone' | 'ordered_group';
+  groupTitle?: string;
+  groupOrder?: number;
+  groupSize?: number;
 }
 
 export function AnswerComparisonPage({
@@ -59,7 +67,26 @@ export function AnswerComparisonPage({
     );
   }, [selectedJd, version]);
 
-  const questions = versionSnapshot?.questions || [];
+  // Flatten both standalone questions AND ordered group questions for this JD version
+  const questions = useMemo<FlattenedQuestion[]>(() => {
+    if (!versionSnapshot) return [];
+    const standalone: FlattenedQuestion[] = (versionSnapshot.questions || []).map((q) => ({
+      ...q,
+      sourceType: 'standalone',
+    }));
+    const grouped: FlattenedQuestion[] = (versionSnapshot.questionGroups || []).flatMap((grp) => {
+      const sorted = [...grp.questions].sort((a, b) => a.order - b.order);
+      return sorted.map((q, idx) => ({
+        ...q,
+        sourceType: 'ordered_group' as const,
+        groupTitle: grp.title,
+        groupOrder: idx + 1,
+        groupSize: sorted.length,
+      }));
+    });
+    return [...standalone, ...grouped];
+  }, [versionSnapshot]);
+
   const [questionId, setQuestionId] = useState<string>(
     initialQuestionId || questions[0]?.id || ''
   );
@@ -87,13 +114,21 @@ export function AnswerComparisonPage({
         if (batchId !== 'all' && s.batchId !== batchId) return false;
         return true;
       })
-      .map((s) => ({
-        session: s,
-        answer: s.answers.find((a) => a.questionId === activeQuestion.id),
-      }));
+      .map((s) => {
+        const answer = s.answers.find((a) => a.questionId === activeQuestion.id);
+        const drawnInPlan = s.questionPlan
+          ? s.questionPlan.items.some((item) => item.questionId === activeQuestion.id)
+          : Boolean(answer);
+        return {
+          session: s,
+          answer,
+          drawnInPlan,
+        };
+      });
   }, [sessions, jdId, version, batchId, activeQuestion]);
 
-  const renderStatus = (ans?: QuestionAnswerRecord) => {
+  const renderStatus = (drawnInPlan: boolean, ans?: QuestionAnswerRecord) => {
+    if (!drawnInPlan) return <Badge color="gray">本场未抽中</Badge>;
     if (!ans) return <Badge color="gray">未作答</Badge>;
     switch (ans.transcriptStatus) {
       case 'transcribed':
@@ -116,7 +151,7 @@ export function AnswerComparisonPage({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eaecf0] px-5 py-3.5">
           <div className="flex items-center gap-1.5">
             <h2 className="text-[15px] font-semibold text-[#101828]">逐题横向对比</h2>
-            <HelpTip content="严格按同一 JD、同一题目版本与批次筛选，并排对比候选人回答与原录像入口；未答、中断或转写失败不混同为低分。" />
+            <HelpTip content="按同一 JD、同一题目版本与批次筛选，支持独立题与有序题组题目对比；因每场随机抽题，未抽中该题的场次会明确标示「本场未抽中」，不与未作答或低分混淆。" />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +202,7 @@ export function AnswerComparisonPage({
 
         {/* Question Tabs + Current Prompt */}
         {questions.length > 0 && (
-          <div className="px-5 py-3.5 space-y-3">
+          <div className="space-y-3 px-5 py-3.5">
             <div className="flex flex-wrap gap-1.5">
               {questions.map((q) => (
                 <button
@@ -180,14 +215,34 @@ export function AnswerComparisonPage({
                       : 'border-[#d0d5dd] bg-white text-[#344054] hover:bg-[#f9fafb]'
                   }`}
                 >
-                  <span className="font-mono tabular-nums">Q{q.order}</span> · {q.category}
+                  {q.sourceType === 'ordered_group' ? (
+                    <span>
+                      题组 {q.groupOrder}/{q.groupSize} · {q.category}
+                    </span>
+                  ) : (
+                    <span>
+                      独立 {q.order} · {q.category}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
 
             {activeQuestion && (
               <div className="border-t border-[#eaecf0] pt-3">
-                <div className="text-[14px] font-medium text-[#101828]">{activeQuestion.prompt}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeQuestion.sourceType === 'ordered_group' ? (
+                    <Badge color="brand">
+                      有序题组：{activeQuestion.groupTitle} ({activeQuestion.groupOrder}/
+                      {activeQuestion.groupSize})
+                    </Badge>
+                  ) : (
+                    <Badge color="gray">独立题</Badge>
+                  )}
+                </div>
+                <div className="mt-1.5 text-[14px] font-medium text-[#101828]">
+                  {activeQuestion.prompt}
+                </div>
                 {activeQuestion.evaluationPoints && (
                   <div className="mt-1 text-[12px] text-[#667085]">
                     考察要点：{activeQuestion.evaluationPoints}
@@ -202,11 +257,12 @@ export function AnswerComparisonPage({
       {/* Side-by-Side Candidate Cards */}
       {candidateComparisons.length === 0 ? (
         <div className="rounded-lg border border-[#e4e7ec] bg-white p-10 text-center text-[13px] text-[#667085]">
-          当前版本（{version}）下暂无已提交的面试回答，可切换至 <strong className="font-medium text-[#101828]">版本 v1.0</strong> 查看示例对比。
+          当前版本（{version}）下暂无已提交的面试回答，可切换至{' '}
+          <strong className="font-medium text-[#101828]">版本 v1.0</strong> 查看示例对比。
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          {candidateComparisons.map(({ session, answer }) => (
+          {candidateComparisons.map(({ session, answer, drawnInPlan }) => (
             <article
               key={session.id}
               className="flex flex-col justify-between rounded-lg border border-[#e4e7ec] bg-white p-4"
@@ -218,14 +274,14 @@ export function AnswerComparisonPage({
                       {session.candidateName}
                     </div>
                     <div className="font-mono text-[11.5px] text-[#98a2b3] tabular-nums">
-                      {session.batchCode}
+                      {session.questionPlan?.planId || session.batchCode}
                     </div>
                   </div>
                   <ActionBadge onClick={() => onGoReviewSession(session.id)}>复核详情</ActionBadge>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  {renderStatus(answer)}
+                  {renderStatus(drawnInPlan, answer)}
                   {answer && (
                     <span className="inline-flex items-center gap-1 font-mono text-[12px] text-[#667085] tabular-nums">
                       <Clock className="h-3 w-3" />
@@ -235,7 +291,9 @@ export function AnswerComparisonPage({
                 </div>
 
                 <div className="rounded-lg bg-[#f9fafb] p-3 text-[13px] leading-6 text-[#1d2939]">
-                  {answer?.transcriptText || '（无有效转写，请进入复核回看原录像）'}
+                  {!drawnInPlan
+                    ? '该候选人本场随机题单未抽中此题。'
+                    : answer?.transcriptText || '（无有效转写，请进入复核回看原录像）'}
                 </div>
 
                 {answer?.aiQuestionSummary && (

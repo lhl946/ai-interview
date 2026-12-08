@@ -8,7 +8,11 @@ import type {
   JobDescription,
   PortalSummary,
   QuestionAnswerRecord,
+  QuestionGroup,
+  QuestionSourceType,
   ResumeBatch,
+  SessionQuestionPlan,
+  SessionQuestionPlanItem,
   SuspiciousHint,
   TranscriptStatus,
 } from '../types/interview';
@@ -22,7 +26,20 @@ export interface BootstrapResponse {
   sessions: InterviewSession[];
 }
 
-const STORAGE_KEY = 'ai_interview_mock_store_v2';
+export interface PublicPlanQuestion {
+  id: string;
+  order: number;
+  category: string;
+  prompt: string;
+  suggestedDurationSec: number;
+  sourceType: QuestionSourceType;
+  groupId?: string;
+  groupTitle?: string;
+  groupOrder?: number;
+  groupSize?: number;
+}
+
+const STORAGE_KEY = 'ai_interview_mock_store_v3';
 let memoryStore: MockStoreData | null = null;
 
 function delay(ms = 140): Promise<void> {
@@ -41,6 +58,15 @@ function makeToken(): string {
   return `iv_${partA}${partB}`;
 }
 
+function makePlanId(): string {
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `QP-${ymd}-${suffix}`;
+}
+
 function nextVersionString(current: string): string {
   const match = /^v(\d+)\.(\d+)$/.exec(current.trim());
   if (!match) return 'v1.1';
@@ -51,6 +77,17 @@ function nextVersionString(current: string): string {
 
 function cloneData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function shuffleArray<T>(input: T[]): T[] {
+  const arr = [...input];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
 }
 
 function loadStore(): MockStoreData {
@@ -98,6 +135,44 @@ function base64ToBlobUrl(base64Data: string, mimeType: string): string | undefin
   }
 }
 
+function normalizeQuestionList(rawList: unknown): InterviewQuestion[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter(
+      (q): q is Record<string, unknown> =>
+        Boolean(
+          q &&
+            typeof (q as Record<string, unknown>).prompt === 'string' &&
+            String((q as Record<string, unknown>).prompt).trim()
+        )
+    )
+    .map((q, idx) => ({
+      id: String(q.id || makeId('q')),
+      order: idx + 1,
+      category: (q.category as InterviewQuestion['category']) || '专业能力',
+      prompt: String(q.prompt).trim(),
+      evaluationPoints: String(q.evaluationPoints || '').trim(),
+      suggestedDurationSec: Math.max(30, Math.min(300, Number(q.suggestedDurationSec) || 90)),
+    }));
+}
+
+function normalizeQuestionGroups(rawGroups: unknown): QuestionGroup[] {
+  if (!Array.isArray(rawGroups)) return [];
+  return rawGroups
+    .map((g, gIdx) => {
+      const grp = g as Record<string, unknown>;
+      const qs = normalizeQuestionList(grp?.questions);
+      if (qs.length === 0) return null;
+      return {
+        id: String(grp.id || makeId('grp')),
+        title: String(grp.title || `有序题组 ${gIdx + 1}`).trim(),
+        description: grp.description ? String(grp.description).trim() : undefined,
+        questions: qs,
+      } as QuestionGroup;
+    })
+    .filter((g): g is QuestionGroup => Boolean(g));
+}
+
 function extractResumeFields(fileName: string, rawText: string) {
   const clean = rawText.trim();
   const baseName = fileName.replace(/\.[^.]+$/, '');
@@ -126,7 +201,12 @@ function extractResumeFields(fileName: string, rawText: string) {
 
 function findJdSnapshot(jd: JobDescription, version: string): JDVersionSnapshot {
   const found = jd.versions.find((v) => v.version === version);
-  if (found) return found;
+  if (found) {
+    return {
+      ...found,
+      questionGroups: found.questionGroups || [],
+    };
+  }
   return {
     version: jd.currentVersion,
     createdAt: jd.updatedAt,
@@ -137,7 +217,119 @@ function findJdSnapshot(jd: JobDescription, version: string): JDVersionSnapshot 
     requirements: jd.requirements,
     keyDimensions: jd.keyDimensions,
     questions: jd.questions,
+    questionGroups: jd.questionGroups || [],
   };
+}
+
+/**
+ * Generates a persisted per-session question plan from the JD snapshot's available pool.
+ * Invariants guaranteed:
+ * 1. Ordered dependent question groups are ALWAYS drawn as an atomic whole unit.
+ * 2. Questions within a drawn group ALWAYS keep their exact HR-configured order (1..K, never reversed).
+ * 3. Standalone questions are drawn randomly and may be arranged flexibly.
+ * Note: Specific default draw counts/quotas remain pending product confirmation in AIIV-01.
+ */
+function generateSessionQuestionPlan(
+  jd: JobDescription,
+  snapshot: JDVersionSnapshot,
+  inv: InterviewInvitation,
+  sessionId: string
+): SessionQuestionPlan {
+  const availableStandalone = snapshot.questions || [];
+  const availableGroups = (snapshot.questionGroups || []).filter((g) => g.questions.length > 0);
+
+  // Randomly pick 1 complete ordered group when groups are configured
+  const shuffledGroups = shuffleArray(availableGroups);
+  const drawnGroups = shuffledGroups.slice(0, availableGroups.length > 0 ? 1 : 0);
+
+  // Randomly pick standalone subset (if >=3 standalone questions exist, pick 2 to visibly show subset drawing)
+  const shuffledStandalone = shuffleArray(availableStandalone);
+  const targetStandaloneCount =
+    availableStandalone.length >= 3
+      ? 2
+      : availableStandalone.length;
+  const drawnStandalone = shuffledStandalone.slice(0, targetStandaloneCount);
+
+  // Build atomic units: each standalone question is a 1-item unit; each ordered group is a contiguous K-item unit
+  type PlanUnit =
+    | { kind: 'standalone'; q: InterviewQuestion }
+    | { kind: 'group'; grp: QuestionGroup };
+
+  const units: PlanUnit[] = [
+    ...drawnStandalone.map((q) => ({ kind: 'standalone' as const, q })),
+    ...drawnGroups.map((grp) => ({ kind: 'group' as const, grp })),
+  ];
+
+  const orderedUnits = shuffleArray(units);
+  const items: SessionQuestionPlanItem[] = [];
+  let seq = 1;
+
+  for (const unit of orderedUnits) {
+    if (unit.kind === 'standalone') {
+      items.push({
+        sequence: seq++,
+        questionId: unit.q.id,
+        sourceType: 'standalone',
+        category: unit.q.category,
+        prompt: unit.q.prompt,
+        evaluationPoints: unit.q.evaluationPoints,
+        suggestedDurationSec: unit.q.suggestedDurationSec,
+      });
+    } else {
+      // Strictly preserve HR-configured intra-group order (1..K)
+      const sortedGroupQuestions = [...unit.grp.questions].sort((a, b) => a.order - b.order);
+      const groupSize = sortedGroupQuestions.length;
+      sortedGroupQuestions.forEach((gq, idx) => {
+        items.push({
+          sequence: seq++,
+          questionId: gq.id,
+          sourceType: 'ordered_group',
+          category: gq.category,
+          prompt: gq.prompt,
+          evaluationPoints: gq.evaluationPoints,
+          suggestedDurationSec: gq.suggestedDurationSec,
+          groupId: unit.grp.id,
+          groupTitle: unit.grp.title,
+          groupOrder: idx + 1,
+          groupSize,
+        });
+      });
+    }
+  }
+
+  return {
+    planId: makePlanId(),
+    jdId: jd.id,
+    jdCode: jd.code,
+    jdTitle: jd.title,
+    jdVersion: snapshot.version,
+    candidateId: inv.candidateId,
+    candidateName: inv.candidateName,
+    sessionId,
+    invitationId: inv.id,
+    generatedAt: new Date().toISOString(),
+    poolStandaloneCount: availableStandalone.length,
+    poolGroupCount: availableGroups.length,
+    drawnStandaloneCount: drawnStandalone.length,
+    drawnGroupCount: drawnGroups.length,
+    reconnectRestoredCount: 0,
+    items,
+  };
+}
+
+function toPublicPlanQuestions(plan: SessionQuestionPlan): PublicPlanQuestion[] {
+  return plan.items.map((item) => ({
+    id: item.questionId,
+    order: item.sequence,
+    category: item.category,
+    prompt: item.prompt,
+    suggestedDurationSec: item.suggestedDurationSec,
+    sourceType: item.sourceType,
+    groupId: item.groupId,
+    groupTitle: item.groupTitle,
+    groupOrder: item.groupOrder,
+    groupSize: item.groupSize,
+  }));
 }
 
 function syncInvitationExpiration(inv: InterviewInvitation): InterviewInvitation {
@@ -230,7 +422,7 @@ function mockScreenResume(snapshot: JDVersionSnapshot, cand: CandidateResume) {
 }
 
 function mockEvaluateInterview(
-  snapshot: JDVersionSnapshot,
+  planItems: SessionQuestionPlanItem[],
   answers: QuestionAnswerRecord[],
   hints: SuspiciousHint[]
 ) {
@@ -244,7 +436,7 @@ function mockEvaluateInterview(
     answers.reduce((sum, a) => sum + (a.transcriptText?.trim().length || 0), 0) / totalCount;
 
   const questionAnalyses = answers.map((a) => {
-    const qDef = snapshot.questions.find((q) => q.id === a.questionId);
+    const planItem = planItems.find((p) => p.questionId === a.questionId);
     const text = a.transcriptText?.trim() || '';
     if (a.transcriptStatus === 'unanswered' || !text) {
       return {
@@ -259,15 +451,15 @@ function mockEvaluateInterview(
       questionId: a.questionId,
       aiQuestionSummary:
         text.length >= 45
-          ? `围绕「${qDef?.category || a.questionCategory}」给出了结构化阐述，具备较清晰的方案拆解思路。`
-          : `对「${qDef?.category || a.questionCategory}」做出了基本回应，但细节展开偏简略。`,
+          ? `围绕「${planItem?.category || a.questionCategory}」给出了结构化阐述，具备较清晰的方案拆解思路。`
+          : `对「${planItem?.category || a.questionCategory}」做出了基本回应，但细节展开偏简略。`,
       aiKeyPoints: [
         `作答时长 ${a.durationSec} 秒，内容紧扣题目场景`,
         text.slice(0, 28) + (text.length > 28 ? '...' : ''),
       ],
       aiConcernNote:
         a.transcriptStatus === 'low_confidence'
-          ? '语音转写置信度偏低，建议结合原音频核查表述细节。'
+          ? '语音转写置信度偏低，建议结合原声录像核查表述细节。'
           : text.length < 35
             ? '回答偏简短，建议复试时补充追问真实落地案例。'
             : '',
@@ -283,9 +475,9 @@ function mockEvaluateInterview(
 
   const aiOverallSummary =
     aiFitSuggestion === 'recommend_next'
-      ? `候选人完成了全部 ${answeredCount}/${totalCount} 道题目，表达结构清晰、方案细节较完整，建议 HR 结合录像复核后推进下一轮面试。`
+      ? `候选人完成了本场题单全部 ${answeredCount}/${totalCount} 道题目，表达结构清晰、方案细节较完整，建议 HR 结合录像复核后推进下一轮面试。`
       : aiFitSuggestion === 'manual_focus'
-        ? `候选人完成了 ${answeredCount}/${totalCount} 道题目，部分题目细节偏简略或存在待核查行为线索，建议 HR 重点人工复核后再决定是否推进。`
+        ? `候选人完成了本场题单 ${answeredCount}/${totalCount} 道题目，部分题目细节偏简略或存在待核查行为线索，建议 HR 重点人工复核后再决定是否推进。`
         : `候选人有效作答题目偏少（${answeredCount}/${totalCount}），暂不足以支撑岗位核心能力验证，建议 HR 复核确认是否淘汰。`;
 
   return {
@@ -293,8 +485,8 @@ function mockEvaluateInterview(
     aiOverallSummary,
     aiStrengths:
       answeredCount > 0
-        ? ['能够围绕职位考察维度完成结构化作答', '面试流程配合度良好，已保留完整逐题记录']
-        : ['已记录本次完整面试会话信息'],
+        ? ['能够围绕本场抽中题目完成结构化作答', '面试流程配合度良好，已保留完整逐题与题单追溯记录']
+        : ['已记录本次完整面试会话与题单信息'],
     aiConcerns:
       aiFitSuggestion === 'recommend_next'
         ? ['建议在用人部门复试中进一步验证项目深度与量化贡献']
@@ -338,17 +530,12 @@ export const api = {
 
     const store = loadStore();
     const now = new Date().toISOString();
-    const rawQuestions = Array.isArray(payload.questions) ? payload.questions : [];
-    const normalizedQuestions: InterviewQuestion[] = rawQuestions
-      .filter((q): q is Record<string, unknown> => Boolean(q && typeof (q as Record<string, unknown>).prompt === 'string' && String((q as Record<string, unknown>).prompt).trim()))
-      .map((q, idx) => ({
-        id: String(q.id || makeId('q')),
-        order: idx + 1,
-        category: (q.category as InterviewQuestion['category']) || '专业能力',
-        prompt: String(q.prompt).trim(),
-        evaluationPoints: String(q.evaluationPoints || '').trim(),
-        suggestedDurationSec: Math.max(30, Math.min(300, Number(q.suggestedDurationSec) || 90)),
-      }));
+    const normalizedQuestions = normalizeQuestionList(payload.questions);
+    const normalizedGroups = normalizeQuestionGroups(payload.questionGroups);
+
+    if (normalizedQuestions.length === 0 && normalizedGroups.length === 0) {
+      throw new Error('请至少配置 1 道独立题或 1 个有序题组');
+    }
 
     const dims: string[] = Array.isArray(payload.keyDimensions)
       ? payload.keyDimensions.map((d) => String(d).trim()).filter(Boolean)
@@ -368,6 +555,7 @@ export const api = {
       requirements,
       keyDimensions: dims,
       questions: normalizedQuestions,
+      questionGroups: normalizedGroups,
       versions: [
         {
           version: 'v1.0',
@@ -379,6 +567,7 @@ export const api = {
           requirements,
           keyDimensions: dims,
           questions: normalizedQuestions,
+          questionGroups: normalizedGroups,
           changeNote: '初始创建版本',
         },
       ],
@@ -404,19 +593,16 @@ export const api = {
     const title = String(payload.title || '').trim();
     if (!title) throw new Error('职位名称不能为空');
 
-    const rawQuestions = Array.isArray(payload.questions) ? payload.questions : null;
-    const normalizedQuestions: InterviewQuestion[] = rawQuestions
-      ? rawQuestions
-          .filter((q): q is Record<string, unknown> => Boolean(q && typeof (q as Record<string, unknown>).prompt === 'string' && String((q as Record<string, unknown>).prompt).trim()))
-          .map((q, idx) => ({
-            id: String(q.id || makeId('q')),
-            order: idx + 1,
-            category: (q.category as InterviewQuestion['category']) || '专业能力',
-            prompt: String(q.prompt).trim(),
-            evaluationPoints: String(q.evaluationPoints || '').trim(),
-            suggestedDurationSec: Math.max(30, Math.min(300, Number(q.suggestedDurationSec) || 90)),
-          }))
-      : jd.questions;
+    const normalizedQuestions =
+      payload.questions !== undefined ? normalizeQuestionList(payload.questions) : jd.questions;
+    const normalizedGroups =
+      payload.questionGroups !== undefined
+        ? normalizeQuestionGroups(payload.questionGroups)
+        : jd.questionGroups || [];
+
+    if (normalizedQuestions.length === 0 && normalizedGroups.length === 0) {
+      throw new Error('请至少保留 1 道独立题或 1 个有序题组');
+    }
 
     const dims: string[] = Array.isArray(payload.keyDimensions)
       ? payload.keyDimensions.map((d) => String(d).trim()).filter(Boolean)
@@ -430,6 +616,7 @@ export const api = {
       jd.responsibilities !== responsibilities ||
       jd.requirements !== requirements ||
       JSON.stringify(jd.questions) !== JSON.stringify(normalizedQuestions) ||
+      JSON.stringify(jd.questionGroups || []) !== JSON.stringify(normalizedGroups) ||
       JSON.stringify(jd.keyDimensions) !== JSON.stringify(dims);
 
     const now = new Date().toISOString();
@@ -441,6 +628,7 @@ export const api = {
     jd.requirements = requirements;
     jd.keyDimensions = dims;
     jd.questions = normalizedQuestions;
+    jd.questionGroups = normalizedGroups;
     jd.updatedAt = now;
 
     if (coreChanged) {
@@ -456,7 +644,10 @@ export const api = {
         requirements: jd.requirements,
         keyDimensions: jd.keyDimensions,
         questions: jd.questions,
-        changeNote: String(payload.changeNote || '更新岗位要求或面试题目，保留历史版本快照').trim(),
+        questionGroups: jd.questionGroups,
+        changeNote: String(
+          payload.changeNote || '更新岗位要求、独立题或有序题组顺序，保留历史版本快照'
+        ).trim(),
       });
     }
 
@@ -1011,13 +1202,13 @@ export const api = {
       ? store.sessions.find((s) => s.id === inv.sessionId)
       : undefined;
 
-    const publicQuestions = (snapshot?.questions || []).map((q) => ({
-      id: q.id,
-      order: q.order,
-      category: q.category,
-      prompt: q.prompt,
-      suggestedDurationSec: q.suggestedDurationSec,
-    }));
+    const lockedPlan = session?.questionPlan;
+    const publicQuestions: PublicPlanQuestion[] = lockedPlan
+      ? toPublicPlanQuestions(lockedPlan)
+      : [];
+
+    const standaloneCount = snapshot?.questions.length || 0;
+    const groupCount = (snapshot?.questionGroups || []).filter((g) => g.questions.length > 0).length;
 
     return cloneData({
       valid: true,
@@ -1035,6 +1226,12 @@ export const api = {
         currentQuestionIndex: inv.currentQuestionIndex,
         startedAt: inv.startedAt,
         completedAt: inv.completedAt,
+      },
+      planId: lockedPlan?.planId,
+      isPlanLocked: Boolean(lockedPlan),
+      poolInfo: {
+        standaloneCount,
+        groupCount,
       },
       questions: publicQuestions,
       answeredQuestionIds: session ? session.answers.map((a) => a.questionId) : [],
@@ -1082,8 +1279,14 @@ export const api = {
 
   startInterview: async (
     token: string
-  ): Promise<{ sessionId: string; currentQuestionIndex: number }> => {
-    await delay(160);
+  ): Promise<{
+    sessionId: string;
+    currentQuestionIndex: number;
+    planId: string;
+    restored: boolean;
+    questions: PublicPlanQuestion[];
+  }> => {
+    await delay(180);
     const store = loadStore();
     const inv = store.invitations.find((i) => i.token === token);
     if (!inv) throw new Error('面试链接无效');
@@ -1096,12 +1299,23 @@ export const api = {
       throw new Error('请先完成面试须知确认和设备校验');
     }
 
+    const jd = store.jds.find((j) => j.id === inv.jdId);
+    if (!jd) throw new Error('未找到关联职位配置');
+    const snapshot = findJdSnapshot(jd, inv.jdVersion);
+
     const now = new Date().toISOString();
     let session = inv.sessionId ? store.sessions.find((s) => s.id === inv.sessionId) : undefined;
+    let restored = false;
 
     if (!session) {
+      const sessionId = makeId('sess');
+      const plan = generateSessionQuestionPlan(jd, snapshot, inv, sessionId);
+      if (plan.items.length === 0) {
+        throw new Error('该职位当前版本未配置可用面试题目，请联系 HR 检查题库');
+      }
+
       session = {
-        id: makeId('sess'),
+        id: sessionId,
         invitationId: inv.id,
         token: inv.token,
         candidateId: inv.candidateId,
@@ -1114,11 +1328,19 @@ export const api = {
         runStatus: 'in_progress',
         startedAt: now,
         totalDurationSec: 0,
+        questionPlan: plan,
         answers: [],
         suspiciousHints: [],
         aiFitSuggestion: 'pending',
         hrReviewStatus: 'pending',
         auditLogs: [
+          {
+            id: makeId('slog'),
+            action: '生成并锁定本场题单',
+            operator: '系统抽题引擎',
+            note: `生成题单 ${plan.planId}（${plan.drawnGroupCount} 个完整有序题组 + ${plan.drawnStandaloneCount} 道独立题，共 ${plan.items.length} 题）`,
+            timestamp: now,
+          },
           {
             id: makeId('slog'),
             action: '开始 AI 视频面试',
@@ -1131,27 +1353,45 @@ export const api = {
       store.sessions.unshift(session);
       inv.sessionId = session.id;
       inv.startedAt = now;
-    } else if (inv.status === 'interrupted') {
-      session.runStatus = 'in_progress';
-      session.suspiciousHints.push({
-        id: makeId('hint'),
-        timestampSec: session.totalDurationSec,
-        category: '断线重连',
-        detail: '候选人在有效恢复时窗内重新进入并继续面试。',
-        severity: 'info',
-      });
-      session.auditLogs.push({
-        id: makeId('slog'),
-        action: '断线重连继续面试',
-        operator: inv.candidateName,
-        note: `从第 ${inv.currentQuestionIndex + 1} 题恢复作答`,
-        timestamp: now,
-      });
+    } else {
+      // Reconnect / resume path: MUST restore the already-saved questionPlan without re-drawing!
+      restored = true;
+      if (!session.questionPlan) {
+        session.questionPlan = generateSessionQuestionPlan(jd, snapshot, inv, session.id);
+      } else {
+        session.questionPlan.reconnectRestoredCount += 1;
+        session.questionPlan.lastRestoredAt = now;
+      }
+
+      if (inv.status === 'interrupted') {
+        session.runStatus = 'in_progress';
+        session.suspiciousHints.push({
+          id: makeId('hint'),
+          timestampSec: session.totalDurationSec,
+          category: '断线重连',
+          detail: `候选人在恢复时窗内重连，已恢复原题单 ${session.questionPlan.planId} 并从第 ${inv.currentQuestionIndex + 1} 题继续作答（未重新抽题）。`,
+          severity: 'info',
+        });
+        session.auditLogs.push({
+          id: makeId('slog'),
+          action: '断线重连恢复原题单',
+          operator: inv.candidateName,
+          note: `恢复已锁定题单 ${session.questionPlan.planId}，从第 ${inv.currentQuestionIndex + 1} 题继续作答（未重新抽题）`,
+          timestamp: now,
+        });
+      }
     }
 
     inv.status = 'in_progress';
     saveStore(store);
-    return { sessionId: session.id, currentQuestionIndex: inv.currentQuestionIndex };
+
+    return cloneData({
+      sessionId: session.id,
+      currentQuestionIndex: inv.currentQuestionIndex,
+      planId: session.questionPlan!.planId,
+      restored,
+      questions: toPublicPlanQuestions(session.questionPlan!),
+    });
   },
 
   getQuestionTts: async (
@@ -1173,10 +1413,9 @@ export const api = {
     const session = store.sessions.find((s) => s.id === inv.sessionId);
     if (!session) throw new Error('面试会话不存在');
 
-    const jd = store.jds.find((j) => j.id === inv.jdId);
-    const snapshot = jd ? findJdSnapshot(jd, inv.jdVersion) : null;
-    const question = snapshot?.questions.find((q) => q.id === payload.questionId);
-    if (!question) throw new Error('题目 ID 无效');
+    const planItems = session.questionPlan?.items || [];
+    const planItem = planItems.find((item) => item.questionId === payload.questionId);
+    if (!planItem) throw new Error('题目不在本场已锁定的题单中');
 
     const skipped = Boolean(payload.skipped);
     const manualText = String(payload.manualTranscript || '').trim();
@@ -1193,7 +1432,7 @@ export const api = {
     let transcriptConfidence: number | undefined = skipped ? undefined : 0.94;
 
     if (!skipped && !transcriptText && audioBase64) {
-      transcriptText = `（模拟语音转写）针对第 ${question.order} 题「${question.category}」，候选人结合过往项目实践阐述了核心思路、架构权衡与异常处理方案。`;
+      transcriptText = `（模拟语音转写）针对第 ${planItem.sequence} 题「${planItem.category}」，候选人结合过往项目实践阐述了核心思路、架构权衡与异常处理方案。`;
       transcriptStatus = 'transcribed';
       transcriptConfidence = 0.91;
     } else if (!skipped && !transcriptText) {
@@ -1202,11 +1441,16 @@ export const api = {
     }
 
     const answerRecord: QuestionAnswerRecord = {
-      questionId: question.id,
-      questionOrder: question.order,
-      questionPrompt: question.prompt,
-      questionCategory: question.category,
+      questionId: planItem.questionId,
+      questionOrder: planItem.sequence,
+      questionPrompt: planItem.prompt,
+      questionCategory: planItem.category,
       jdVersion: inv.jdVersion,
+      sourceType: planItem.sourceType,
+      groupId: planItem.groupId,
+      groupTitle: planItem.groupTitle,
+      groupOrder: planItem.groupOrder,
+      groupSize: planItem.groupSize,
       startedAtSec: Math.max(0, Number(payload.startedAtSec) || 0),
       endedAtSec: Math.max(0, Number(payload.endedAtSec) || 0),
       durationSec: Math.max(0, Number(payload.durationSec) || 0),
@@ -1216,7 +1460,7 @@ export const api = {
       audioUrl,
     };
 
-    const existingIdx = session.answers.findIndex((a) => a.questionId === question.id);
+    const existingIdx = session.answers.findIndex((a) => a.questionId === planItem.questionId);
     if (existingIdx >= 0) {
       session.answers[existingIdx] = answerRecord;
     } else {
@@ -1239,7 +1483,7 @@ export const api = {
     }
 
     session.totalDurationSec = Math.max(session.totalDurationSec, answerRecord.endedAtSec);
-    inv.currentQuestionIndex = Math.min(snapshot?.questions.length || 1, question.order);
+    inv.currentQuestionIndex = Math.min(planItems.length, planItem.sequence);
 
     saveStore(store);
     return { answer: cloneData(answerRecord), nextQuestionIndex: inv.currentQuestionIndex };
@@ -1256,18 +1500,19 @@ export const api = {
     const now = new Date().toISOString();
     inv.status = 'interrupted';
     session.runStatus = 'interrupted';
+    const planLabel = session.questionPlan ? `题单 ${session.questionPlan.planId}` : '本场题单';
     session.suspiciousHints.push({
       id: makeId('hint'),
       timestampSec: session.totalDurationSec,
       category: '异常中断',
-      detail: reason || '候选人主动暂停或网络中断',
+      detail: `${reason || '候选人主动暂停或网络中断'}（已锁定${planLabel}，重连恢复原题单与进度）`,
       severity: 'warning',
     });
     session.auditLogs.push({
       id: makeId('slog'),
       action: '面试中断/暂停',
       operator: inv.candidateName,
-      note: `${reason}（可在 ${inv.reconnectWindowMin} 分钟内重连恢复）`,
+      note: `${reason}（已锁定${planLabel}，可在 ${inv.reconnectWindowMin} 分钟内从第 ${inv.currentQuestionIndex + 1} 题重连恢复）`,
       timestamp: now,
     });
 
@@ -1296,45 +1541,49 @@ export const api = {
         payload.fullVideoMimeType || 'video/webm'
       );
       session.recordingMimeType = payload.fullVideoMimeType || 'video/webm';
+    } else if (!session.recordingUrl) {
+      session.recordingUrl = '/assets/sample-interview.mp4';
+      session.recordingMimeType = 'video/mp4';
     }
 
-    const jd = store.jds.find((j) => j.id === inv.jdId);
-    const snapshot = jd ? findJdSnapshot(jd, inv.jdVersion) : null;
-
-    if (snapshot) {
-      for (const q of snapshot.questions) {
-        if (!session.answers.some((a) => a.questionId === q.id)) {
-          session.answers.push({
-            questionId: q.id,
-            questionOrder: q.order,
-            questionPrompt: q.prompt,
-            questionCategory: q.category,
-            jdVersion: inv.jdVersion,
-            startedAtSec: session.totalDurationSec,
-            endedAtSec: session.totalDurationSec,
-            durationSec: 0,
-            transcriptStatus: 'unanswered',
-            transcriptText: '',
-          });
-        }
+    const planItems = session.questionPlan?.items || [];
+    for (const item of planItems) {
+      if (!session.answers.some((a) => a.questionId === item.questionId)) {
+        session.answers.push({
+          questionId: item.questionId,
+          questionOrder: item.sequence,
+          questionPrompt: item.prompt,
+          questionCategory: item.category,
+          jdVersion: inv.jdVersion,
+          sourceType: item.sourceType,
+          groupId: item.groupId,
+          groupTitle: item.groupTitle,
+          groupOrder: item.groupOrder,
+          groupSize: item.groupSize,
+          startedAtSec: session.totalDurationSec,
+          endedAtSec: session.totalDurationSec,
+          durationSec: 0,
+          transcriptStatus: 'unanswered',
+          transcriptText: '',
+        });
       }
-      session.answers.sort((a, b) => a.questionOrder - b.questionOrder);
+    }
+    session.answers.sort((a, b) => a.questionOrder - b.questionOrder);
 
-      const evalRes = mockEvaluateInterview(snapshot, session.answers, session.suspiciousHints);
-      session.aiFitSuggestion = evalRes.aiFitSuggestion;
-      session.aiOverallSummary = evalRes.aiOverallSummary;
-      session.aiStrengths = evalRes.aiStrengths;
-      session.aiConcerns = evalRes.aiConcerns;
-      session.aiSuspiciousNote = evalRes.aiSuspiciousNote;
-      session.aiEvaluatedAt = new Date().toISOString();
+    const evalRes = mockEvaluateInterview(planItems, session.answers, session.suspiciousHints);
+    session.aiFitSuggestion = evalRes.aiFitSuggestion;
+    session.aiOverallSummary = evalRes.aiOverallSummary;
+    session.aiStrengths = evalRes.aiStrengths;
+    session.aiConcerns = evalRes.aiConcerns;
+    session.aiSuspiciousNote = evalRes.aiSuspiciousNote;
+    session.aiEvaluatedAt = new Date().toISOString();
 
-      for (const qa of evalRes.questionAnalyses) {
-        const target = session.answers.find((a) => a.questionId === qa.questionId);
-        if (target) {
-          target.aiQuestionSummary = qa.aiQuestionSummary;
-          target.aiKeyPoints = qa.aiKeyPoints;
-          target.aiConcernNote = qa.aiConcernNote;
-        }
+    for (const qa of evalRes.questionAnalyses) {
+      const target = session.answers.find((a) => a.questionId === qa.questionId);
+      if (target) {
+        target.aiQuestionSummary = qa.aiQuestionSummary;
+        target.aiKeyPoints = qa.aiKeyPoints;
+        target.aiConcernNote = qa.aiConcernNote;
       }
     }
 

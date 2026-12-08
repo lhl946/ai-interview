@@ -15,21 +15,13 @@ import {
 import { Badge } from '../../components/ui/badge/Badge';
 import { HelpTip } from '../../components/ui/popover/HelpTip';
 import { useToast } from '../../context/ToastContext';
-import { api } from '../../lib/api';
+import { api, type PublicPlanQuestion } from '../../lib/api';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import type { InterviewInvitation } from '../../types/interview';
 
 interface CandidateInterviewPageProps {
   token: string;
   onExitToAdmin?: () => void;
-}
-
-interface PublicQuestion {
-  id: string;
-  order: number;
-  category: string;
-  prompt: string;
-  suggestedDurationSec: number;
 }
 
 interface TokenData {
@@ -48,7 +40,13 @@ interface TokenData {
     startedAt?: string;
     completedAt?: string;
   };
-  questions: PublicQuestion[];
+  planId?: string;
+  isPlanLocked: boolean;
+  poolInfo: {
+    standaloneCount: number;
+    groupCount: number;
+  };
+  questions: PublicPlanQuestion[];
   answeredQuestionIds: string[];
   noticeText: string;
 }
@@ -76,6 +74,8 @@ export function CandidateInterviewPage({
   const [stage, setStage] = useState<Stage>('loading');
   const [loadError, setLoadError] = useState('');
   const [data, setData] = useState<TokenData | null>(null);
+  const [planId, setPlanId] = useState<string | undefined>(undefined);
+  const [planQuestions, setPlanQuestions] = useState<PublicPlanQuestion[]>([]);
 
   // Onboarding (US-05)
   const [consented, setConsented] = useState(false);
@@ -175,12 +175,16 @@ export function CandidateInterviewPage({
       .then((res) => {
         if (cancelled) return;
         setData(res);
+        setPlanId(res.planId);
+        setPlanQuestions(res.questions);
         const st = res.invitation.status;
         if (st === 'expired' || st === 'revoked' || st === 'completed') {
           setStage('terminal');
         } else {
           setCurrentIdx(
-            Math.min(res.invitation.currentQuestionIndex || 0, Math.max(0, res.questions.length - 1))
+            res.questions.length > 0
+              ? Math.min(res.invitation.currentQuestionIndex || 0, res.questions.length - 1)
+              : 0
           );
           if (res.invitation.consentedAt) setConsented(true);
           setStage('onboarding');
@@ -471,9 +475,27 @@ export function CandidateInterviewPage({
       });
 
       const started = await api.startInterview(token);
+      const activeQuestions = started.questions;
       const startIndex = Math.min(
         started.currentQuestionIndex || 0,
-        Math.max(0, data.questions.length - 1)
+        Math.max(0, activeQuestions.length - 1)
+      );
+      setPlanId(started.planId);
+      setPlanQuestions(activeQuestions);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              planId: started.planId,
+              isPlanLocked: true,
+              questions: activeQuestions,
+              invitation: {
+                ...prev.invitation,
+                status: 'in_progress',
+                currentQuestionIndex: startIndex,
+              },
+            }
+          : prev
       );
       setCurrentIdx(startIndex);
       setSessionElapsedSec(0);
@@ -501,7 +523,15 @@ export function CandidateInterviewPage({
       }
 
       setStage('interview');
-      const firstQ = data.questions[startIndex];
+      if (started.restored) {
+        toast.info(
+          `已恢复本场原题单 ${started.planId}（未重新抽题），从第 ${startIndex + 1} 题继续`
+        );
+      } else {
+        toast.info(`已生成并锁定本场题单 ${started.planId}（共 ${activeQuestions.length} 题）`);
+      }
+
+      const firstQ = activeQuestions[startIndex];
       if (firstQ) {
         playQuestionVoice(startIndex, firstQ.prompt);
         startQuestionRecording();
@@ -544,7 +574,7 @@ export function CandidateInterviewPage({
 
   const handleSubmitCurrentQuestion = async (skipped = false) => {
     if (!data) return;
-    const question = data.questions[currentIdx];
+    const question = planQuestions[currentIdx];
     if (!question) return;
 
     setSubmittingAnswer(true);
@@ -570,13 +600,23 @@ export function CandidateInterviewPage({
       });
 
       setManualText('');
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              answeredQuestionIds: prev.answeredQuestionIds.includes(question.id)
+                ? prev.answeredQuestionIds
+                : [...prev.answeredQuestionIds, question.id],
+            }
+          : prev
+      );
 
-      if (currentIdx + 1 < data.questions.length) {
+      if (currentIdx + 1 < planQuestions.length) {
         const nextIdx = currentIdx + 1;
         setCurrentIdx(nextIdx);
         setQuestionElapsedSec(0);
         questionStartSessionSecRef.current = sessionElapsedSec;
-        const nextQ = data.questions[nextIdx];
+        const nextQ = planQuestions[nextIdx];
         playQuestionVoice(nextIdx, nextQ.prompt);
         startQuestionRecording();
         toast.info(`已保存第 ${question.order} 题回答，进入第 ${nextQ.order} 题`);
@@ -605,10 +645,19 @@ export function CandidateInterviewPage({
       await stopQuestionRecordingAndCollect();
       stopAllMedia();
       await api.interruptInterview(token, '候选人主动暂停面试，等待在恢复时窗内重连继续');
-      toast.warning('已保存当前面试进度，您可在重连时窗内凭同一链接重新进入继续作答');
+      toast.warning('已保存当前题单与作答进度，重连后将恢复原题单并从断点继续');
       if (onExitToAdmin) {
         onExitToAdmin();
       } else {
+        const refreshed = await api.getCandidateInterview(token);
+        setData(refreshed);
+        setPlanId(refreshed.planId);
+        setPlanQuestions(refreshed.questions);
+        setCurrentIdx(
+          refreshed.questions.length > 0
+            ? Math.min(refreshed.invitation.currentQuestionIndex || 0, refreshed.questions.length - 1)
+            : 0
+        );
         setStage('onboarding');
       }
     } catch (err) {
@@ -616,7 +665,7 @@ export function CandidateInterviewPage({
     }
   };
 
-  const currentQuestion = data?.questions[currentIdx];
+  const currentQuestion = planQuestions[currentIdx];
 
   return (
     <div className="min-h-screen bg-[#f4f6f9] text-[#101828]">
@@ -724,11 +773,18 @@ export function CandidateInterviewPage({
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-[13px] text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <div>
-                  <div className="font-semibold">检测到未完成的面试进度（断线重连恢复）</div>
+                  <div className="flex flex-wrap items-center gap-2 font-semibold">
+                    <span>检测到未完成的面试进度（断线重连恢复）</span>
+                    {planId && (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-amber-900">
+                        已锁定题单 {planId}
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-0.5 text-[12.5px]">
-                    您此前已完成 {data.answeredQuestionIds.length} 道题，完成设备校验后将自动从第{' '}
-                    {currentIdx + 1} 题继续作答（恢复时窗 {data.invitation.reconnectWindowMin}{' '}
-                    分钟）。
+                    您此前已完成 {data.answeredQuestionIds.length} / {planQuestions.length}{' '}
+                    道题，重连后将直接恢复原题单并从第 {currentIdx + 1}{' '}
+                    题继续作答，不会重新抽题（恢复时窗 {data.invitation.reconnectWindowMin} 分钟）。
                   </div>
                 </div>
               </div>
@@ -744,19 +800,45 @@ export function CandidateInterviewPage({
                 </p>
 
                 <div className="mt-4 divide-y divide-[#eaecf0] rounded-lg border border-[#eaecf0] bg-[#f9fafb] text-[12.5px]">
-                  <div className="flex justify-between px-3.5 py-2.5">
-                    <span className="text-[#667085]">面试题目数量</span>
-                    <span className="font-medium text-[#101828] tabular-nums">
-                      共 {data.questions.length} 题
-                    </span>
-                  </div>
-                  <div className="flex justify-between px-3.5 py-2.5">
-                    <span className="text-[#667085]">预计总用时</span>
-                    <span className="font-medium text-[#101828] tabular-nums">
-                      约 {Math.ceil(data.questions.reduce((s, q) => s + q.suggestedDurationSec, 0) / 60)}{' '}
-                      分钟
-                    </span>
-                  </div>
+                  {data.isPlanLocked && planQuestions.length > 0 ? (
+                    <>
+                      {planId && (
+                        <div className="flex justify-between px-3.5 py-2.5">
+                          <span className="text-[#667085]">本场题单编号</span>
+                          <span className="font-mono font-medium text-[#465fff]">{planId}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between px-3.5 py-2.5">
+                        <span className="text-[#667085]">本场题目数量</span>
+                        <span className="font-medium text-[#101828] tabular-nums">
+                          共 {planQuestions.length} 题（已锁定）
+                        </span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2.5">
+                        <span className="text-[#667085]">预计总用时</span>
+                        <span className="font-medium text-[#101828] tabular-nums">
+                          约{' '}
+                          {Math.ceil(
+                            planQuestions.reduce((s, q) => s + q.suggestedDurationSec, 0) / 60
+                          )}{' '}
+                          分钟
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex justify-between px-3.5 py-2.5">
+                        <span className="text-[#667085]">本场题单</span>
+                        <span className="font-medium text-[#101828]">开始面试后随机生成并锁定</span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2.5">
+                        <span className="text-[#667085]">职位可用题库</span>
+                        <span className="font-medium text-[#101828] tabular-nums">
+                          {data.poolInfo.standaloneCount} 独立题 · {data.poolInfo.groupCount} 有序题组
+                        </span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between px-3.5 py-2.5">
                     <span className="text-[#667085]">链接有效截止</span>
                     <span className="font-medium text-[#101828] tabular-nums">
@@ -986,14 +1068,14 @@ export function CandidateInterviewPage({
                 <div className="flex items-center justify-between text-[12.5px]">
                   <span className="inline-flex items-center gap-1.5 font-medium text-[#344054]">
                     面试进度
-                    <HelpTip content="系统会自动记录每道题的录像时间点与语音转写，方便 HR 后续精准回看复核。" />
+                    <HelpTip content="本场题单在开场时已锁定，强依赖题组按组内顺序连续作答；断线重连后将原样恢复本场题单与进度，不会重新抽题。" />
                   </span>
                   <span className="font-mono font-semibold text-[#465fff] tabular-nums">
-                    第 {currentQuestion.order} / {data.questions.length} 题
+                    第 {currentQuestion.order} / {planQuestions.length} 题
                   </span>
                 </div>
                 <div className="flex gap-1.5">
-                  {data.questions.map((q, idx) => (
+                  {planQuestions.map((q, idx) => (
                     <div
                       key={q.id}
                       className={`h-1.5 flex-1 rounded-full ${
@@ -1006,6 +1088,52 @@ export function CandidateInterviewPage({
                     />
                   ))}
                 </div>
+
+                {/* Locked Session Plan Sequence */}
+                <div className="rounded-md border border-[#eaecf0] bg-[#f9fafb] p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11.5px] text-[#667085]">
+                    <span>本场锁定题单</span>
+                    {planId && <span className="font-mono text-[#475467]">{planId}</span>}
+                  </div>
+                  <div className="space-y-1">
+                    {planQuestions.map((q, idx) => {
+                      const isDone = idx < currentIdx;
+                      const isActive = idx === currentIdx;
+                      return (
+                        <div
+                          key={q.id}
+                          className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-[12px] ${
+                            isActive
+                              ? 'bg-[#eef2ff] font-medium text-[#364ce6]'
+                              : isDone
+                                ? 'text-[#667085]'
+                                : 'text-[#475467]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                isDone
+                                  ? 'bg-emerald-500'
+                                  : isActive
+                                    ? 'bg-[#465fff]'
+                                    : 'bg-slate-300'
+                              }`}
+                            />
+                            <span className="font-mono text-[11.5px] tabular-nums">#{q.order}</span>
+                            <span className="truncate">{q.category}</span>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#667085] tabular-nums">
+                            {q.sourceType === 'ordered_group'
+                              ? `题组 ${q.groupOrder}/${q.groupSize}`
+                              : '独立题'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={handlePauseAndLeave}
@@ -1021,9 +1149,16 @@ export function CandidateInterviewPage({
             <div className="rounded-lg border border-[#e4e7ec] bg-white p-5 lg:col-span-7 flex flex-col justify-between space-y-5">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eaecf0] pb-3.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge color="brand">第 {currentQuestion.order} 题</Badge>
                     <Badge color="gray">{currentQuestion.category}</Badge>
+                    {currentQuestion.sourceType === 'ordered_group' ? (
+                      <Badge color="brand">
+                        有序题组 {currentQuestion.groupOrder}/{currentQuestion.groupSize}
+                      </Badge>
+                    ) : (
+                      <Badge color="gray">独立题</Badge>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1039,6 +1174,13 @@ export function CandidateInterviewPage({
                         : '重新语音播报'}
                   </button>
                 </div>
+
+                {currentQuestion.sourceType === 'ordered_group' && currentQuestion.groupTitle && (
+                  <div className="mt-3 rounded-md bg-[#f5f7ff] px-3 py-1.5 text-[12px] text-[#364ce6]">
+                    所属有序题组：{currentQuestion.groupTitle}（第 {currentQuestion.groupOrder} /{' '}
+                    {currentQuestion.groupSize} 题，组内按预设顺序连续提问）
+                  </div>
+                )}
 
                 <div className="mt-4">
                   <h2 className="text-[17px] font-semibold leading-7 text-[#101828]">
@@ -1094,7 +1236,7 @@ export function CandidateInterviewPage({
                   <Square className="h-3.5 w-3.5 fill-current" />
                   {submittingAnswer
                     ? '正在转写并保存本题...'
-                    : currentIdx + 1 < data.questions.length
+                    : currentIdx + 1 < planQuestions.length
                       ? '完成本题，进入下一题'
                       : '提交最后一题并结束面试'}
                 </button>
@@ -1118,8 +1260,9 @@ export function CandidateInterviewPage({
             <CheckCircle2 className="mx-auto h-11 w-11 text-emerald-600" />
             <h1 className="mt-3">感谢参与，第一轮 AI 面试已完成</h1>
             <p className="mt-2 text-[13.5px] leading-6 text-[#475467]">
-              {data.invitation.candidateName}，您已完成「{data.invitation.jdTitle}」全部{' '}
-              {data.questions.length} 道面试题。您的音视频记录与逐题转写已安全提交给 HR 团队进行人工复核，当前专属链接已自动失效。
+              {data.invitation.candidateName}，您已完成「{data.invitation.jdTitle}」本场题单
+              {planId ? `（${planId}）` : ''}全部 {planQuestions.length}{' '}
+              道面试题。您的音视频记录与逐题转写已安全提交给 HR 团队进行人工复核，当前专属链接已自动失效。
             </p>
             {onExitToAdmin && (
               <button

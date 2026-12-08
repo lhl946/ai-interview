@@ -1,6 +1,7 @@
 export type JDStatus = 'active' | 'inactive';
 
 export type QuestionCategory = '专业能力' | '项目深挖' | '场景题' | '通用素质';
+export type QuestionSourceType = 'standalone' | 'ordered_group';
 
 export interface InterviewQuestion {
   id: string;
@@ -9,6 +10,14 @@ export interface InterviewQuestion {
   prompt: string;
   evaluationPoints: string;
   suggestedDurationSec: number;
+}
+
+export interface QuestionGroup {
+  id: string;
+  title: string;
+  description?: string;
+  /** Strictly ordered questions within this dependent group (1..N) */
+  questions: InterviewQuestion[];
 }
 
 export interface JDVersionSnapshot {
@@ -20,7 +29,10 @@ export interface JDVersionSnapshot {
   responsibilities: string;
   requirements: string;
   keyDimensions: string[];
+  /** Standalone questions (independent, can be drawn individually) */
   questions: InterviewQuestion[];
+  /** Ordered dependent question groups (drawn as an atomic unit, asked in strict intra-group order) */
+  questionGroups: QuestionGroup[];
   changeNote?: string;
 }
 
@@ -36,11 +48,48 @@ export interface JobDescription {
   responsibilities: string;
   requirements: string;
   keyDimensions: string[];
+  /** Standalone questions */
   questions: InterviewQuestion[];
+  /** Ordered dependent question groups */
+  questionGroups: QuestionGroup[];
   versions: JDVersionSnapshot[];
   createdAt: string;
   updatedAt: string;
   owner: string;
+}
+
+export interface SessionQuestionPlanItem {
+  sequence: number;
+  questionId: string;
+  sourceType: QuestionSourceType;
+  category: QuestionCategory;
+  prompt: string;
+  evaluationPoints: string;
+  suggestedDurationSec: number;
+  groupId?: string;
+  groupTitle?: string;
+  groupOrder?: number;
+  groupSize?: number;
+}
+
+export interface SessionQuestionPlan {
+  planId: string;
+  jdId: string;
+  jdCode: string;
+  jdTitle: string;
+  jdVersion: string;
+  candidateId: string;
+  candidateName: string;
+  sessionId: string;
+  invitationId: string;
+  generatedAt: string;
+  poolStandaloneCount: number;
+  poolGroupCount: number;
+  drawnStandaloneCount: number;
+  drawnGroupCount: number;
+  reconnectRestoredCount: number;
+  lastRestoredAt?: string;
+  items: SessionQuestionPlanItem[];
 }
 
 export type BatchStatus = 'processing' | 'completed' | 'partial_failed';
@@ -156,6 +205,11 @@ export interface QuestionAnswerRecord {
   questionPrompt: string;
   questionCategory: QuestionCategory;
   jdVersion: string;
+  sourceType?: QuestionSourceType;
+  groupId?: string;
+  groupTitle?: string;
+  groupOrder?: number;
+  groupSize?: number;
   startedAtSec: number;
   endedAtSec: number;
   durationSec: number;
@@ -200,6 +254,8 @@ export interface InterviewSession {
   totalDurationSec: number;
   recordingUrl?: string;
   recordingMimeType?: string;
+  /** Saved per-session drawn question plan (locked once generated, restored on reconnect) */
+  questionPlan?: SessionQuestionPlan;
   answers: QuestionAnswerRecord[];
   suspiciousHints: SuspiciousHint[];
   // AI assessment (strictly advisory)
